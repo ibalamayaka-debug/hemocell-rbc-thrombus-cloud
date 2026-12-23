@@ -1,0 +1,242 @@
+// ============================================================================
+// Genuine HemoCell 2.6 + Palabos 3D Microcirculation, RBC Deformation &
+// Mural Thrombosis LBM-IBM Solver (`micro_blood_3d`)
+//
+// Physics (University of Amsterdam HemoCell / Zavodszky et al. 2017):
+//   - 3D D3Q19 Lattice Boltzmann plasma flow (`GuoExternalForceBGKdynamics`)
+//   - Immersed Boundary Method (IBM) two-way fluid-membrane coupling
+//   - High-order deformable biconcave RBCs (`RbcHighOrderModel`, RBC_FROM_SPHERE)
+//   - Deformable oblate ellipsoidal Platelets (`PltSimpleModel`, ELLIPSOID_FROM_SPHERE)
+//   - Parametric analytical cylindrical microvessel + asymmetric mural platelet
+//     thrombus stenosis (`BounceBack` solid voxels, periodic X flow)
+//   - Cell-cell repulsion + solid wall clearance + HDF5 3D fluid & cell exports
+// ============================================================================
+
+#include "cellInfo.h"
+#include "fluidInfo.h"
+#include "hemocell.h"
+#include "particleInfo.h"
+#include "pltSimpleModel.h"
+#include "rbcHighOrderModel.h"
+
+#include "palabos3D.h"
+#include "palabos3D.hh"
+
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <string>
+#include <vector>
+
+typedef double T;
+using namespace hemo;
+
+namespace
+{
+  // Analytical cylindrical microvessel with optional asymmetric mural thrombus bulge
+  // Protrudes upward from the bottom wall (y = yc - R) centered at x = 0.5 * nx
+  class MicroVesselThrombusDomain3D : public plb::DomainFunctional3D
+  {
+  public:
+    MicroVesselThrombusDomain3D(plint nx_, plint ny_, plint nz_,
+                                double radius_lu_, double stenosis_frac_)
+      : nx(nx_)
+      , ny(ny_)
+      , nz(nz_)
+      , radius_lu(radius_lu_)
+      , stenosis_frac(stenosis_frac_)
+      , yc(0.5 * (ny_ - 1))
+      , zc(0.5 * (nz_ - 1))
+      , xc(0.5 * (nx_ - 1))
+    {}
+
+    bool operator()(plint x, plint y, plint z) const override
+    {
+      const double dy = static_cast<double>(y) - yc;
+      const double dz = static_cast<double>(z) - zc;
+      const double r2 = dy * dy + dz * dz;
+
+      // Outside cylindrical microvessel lumen -> solid BounceBack wall
+      if (r2 >= radius_lu * radius_lu)
+        return true;
+
+      // Optional asymmetric mural platelet-fibrin thrombus bulge protruding from bottom wall
+      if (stenosis_frac > 0.01)
+      {
+        const double x_rel  = (static_cast<double>(x) - xc) / (0.19 * static_cast<double>(nx));
+        const double z_rel  = dz / (0.78 * radius_lu);
+        const double bump_h = stenosis_frac * (2.0 * radius_lu);
+        const double env    = std::exp(-x_rel * x_rel) * std::exp(-0.65 * z_rel * z_rel);
+        const double y_wall = (yc - radius_lu) + bump_h * env;
+        if (static_cast<double>(y) <= y_wall)
+          return true;
+      }
+
+      return false;
+    }
+
+    MicroVesselThrombusDomain3D *clone() const override
+    {
+      return new MicroVesselThrombusDomain3D(*this);
+    }
+
+  private:
+    plint  nx, ny, nz;
+    double radius_lu, stenosis_frac;
+    double yc, zc, xc;
+  };
+} // namespace
+
+int main(int argc, char *argv[])
+{
+  if (argc < 2)
+  {
+    std::cerr << "Usage: " << argv[0] << " <config.xml>" << std::endl;
+    return -1;
+  }
+
+  HemoCell hemocell(argv[1], argc, argv);
+  Config  *cfg = hemocell.cfg;
+  param::lbm_base_parameters(*cfg);
+  param::printParameters();
+
+  const plint  nx            = (*cfg)["domain"]["nx"].read<int>();
+  const plint  ny            = (*cfg)["domain"]["ny"].read<int>();
+  const plint  nz            = (*cfg)["domain"]["nz"].read<int>();
+  const double radius_lu     = (*cfg)["domain"]["radiusLU"].read<double>();
+  const double stenosis_frac = (*cfg)["domain"]["stenosisFrac"].read<double>();
+  const double dp_dx_pam     = (*cfg)["domain"]["pressureGradPaM"].read<double>();
+  const bool   use_plt       = ((*cfg)["domain"]["enablePLT"].read<int>() != 0);
+  const unsigned env_width   = 2;
+
+  // Create Palabos 3D D3Q19 fluid lattice with Guo external pressure-gradient forcing
+  hemocell.lattice = new MultiBlockLattice3D<T, DESCRIPTOR>(
+      defaultMultiBlockPolicy3D().getMultiBlockManagement(nx, ny, nz, env_width),
+      defaultMultiBlockPolicy3D().getBlockCommunicator(),
+      defaultMultiBlockPolicy3D().getCombinedStatistics(),
+      defaultMultiBlockPolicy3D().getMultiCellAccess<T, DESCRIPTOR>(),
+      new GuoExternalForceBGKdynamics<T, DESCRIPTOR>(1.0 / param::tau));
+
+  // Impose BounceBack solid walls (vessel + optional mural thrombus)
+  defineDynamics(*hemocell.lattice,
+                 hemocell.lattice->getBoundingBox(),
+                 new MicroVesselThrombusDomain3D(nx, ny, nz, radius_lu, stenosis_frac),
+                 new plb::BounceBack<T, DESCRIPTOR>(1.0));
+
+  hemocell.lattice->toggleInternalStatistics(false);
+  hemocell.lattice->periodicity().toggleAll(false);
+  hemocell.lattice->periodicity().toggle(0, true);
+  hemocell.latticeEquilibrium(1.0, plb::Array<T, 3>(0.0, 0.0, 0.0));
+
+  // Convert physical pressure gradient dP/dx [Pa/m] to LBM body force
+  const double scaling = param::dx * param::dx * param::dt * param::dt / param::dm;
+  const plb::Array<T, 3> driving_force(dp_dx_pam * scaling, 0.0, 0.0);
+
+  setExternalVector(*hemocell.lattice,
+                    hemocell.lattice->getBoundingBox(),
+                    DESCRIPTOR<T>::ExternalField::forceBeginsAt,
+                    driving_force);
+
+  hemocell.lattice->initialize();
+  hemocell.initializeCellfield();
+
+  const int step_mat = (*cfg)["ibm"]["stepMaterialEvery"].read<int>();
+  const int step_prt = (*cfg)["ibm"]["stepParticleEvery"].read<int>();
+
+  // Register genuine Zavodszky et al. 2017 deformable biconcave RBCs
+  hemocell.addCellType<RbcHighOrderModel>("RBC", RBC_FROM_SPHERE);
+  hemocell.setMaterialTimeScaleSeparation("RBC", step_mat);
+  hemocell.setInitialMinimumDistanceFromSolid("RBC", 0.35); // micrometers
+
+  // Register oblate ellipsoidal Platelets (when enabled)
+  if (use_plt)
+  {
+    hemocell.addCellType<PltSimpleModel>("PLT", ELLIPSOID_FROM_SPHERE);
+    hemocell.setMaterialTimeScaleSeparation("PLT", step_mat);
+    hemocell.setInitialMinimumDistanceFromSolid("PLT", 0.25);
+  }
+
+  hemocell.setParticleVelocityUpdateTimeScaleSeparation(step_prt);
+
+  // Inter-cellular short-range repulsion to prevent membrane overlap at high Hct
+  const double k_rep   = (*cfg)["domain"]["kRep"].read<double>();
+  const double rep_cut = (*cfg)["domain"]["RepCutoff"].read<double>();
+  hemocell.setRepulsion(k_rep, rep_cut);
+  hemocell.setRepulsionTimeScaleSeperation(step_mat);
+
+  // Configure HDF5 outputs
+  hemocell.setFluidOutputs({OUTPUT_VELOCITY, OUTPUT_DENSITY});
+  hemocell.setOutputs("RBC", {OUTPUT_POSITION, OUTPUT_TRIANGLES, OUTPUT_FORCE});
+  if (use_plt)
+    hemocell.setOutputs("PLT", {OUTPUT_POSITION, OUTPUT_TRIANGLES, OUTPUT_FORCE});
+
+  // Periodic X-direction flow & cell wrap-around
+  hemocell.setSystemPeriodicity(0, true);
+
+  // Warm up cell-free Poiseuille/stenotic plasma flow first for smooth startup
+  const unsigned warmup = (*cfg)["parameters"]["warmup"].read<unsigned>();
+  for (unsigned i = 0; i < warmup; ++i)
+  {
+    hemocell.lattice->collideAndStream();
+  }
+
+  // Record reference cell-free plasma mean velocity for relative apparent viscosity (eta_rel = u_plasma / u_blood)
+  const FluidStatistics f_ref = FluidInfo::calculateVelocityStatistics(&hemocell);
+  const double u_ref_lbm = std::max(f_ref.avg, 1e-9);
+
+  // Load packed 3D RBCs & Platelets and write frame 0
+  hemocell.loadParticles();
+  hemocell.writeOutput();
+
+  const unsigned tmax  = (*cfg)["sim"]["tmax"].read<unsigned>();
+  const unsigned tmeas = (*cfg)["sim"]["tmeas"].read<unsigned>();
+
+  std::ofstream csv("stats.csv");
+  csv << "iter,t_ms,u_max_mms,u_mean_mms,eta_rel,f_mean_pn,f_max_pn,n_rbc,n_plt\n";
+
+  const double to_mms = (param::dx / param::dt) * 1000.0;
+  const double to_pn  = param::df * 1.0e12;
+
+  auto log_row = [&]()
+  {
+    const FluidStatistics    fi = FluidInfo::calculateVelocityStatistics(&hemocell);
+    const ParticleStatistics pi = ParticleInfo::calculateForceStatistics(&hemocell);
+    const double eta_rel = u_ref_lbm / std::max(fi.avg, 1e-10);
+    const int n_rbc = CellInformationFunctionals::getNumberOfCellsFromType(&hemocell, "RBC");
+    const int n_plt = use_plt ? CellInformationFunctionals::getNumberOfCellsFromType(&hemocell, "PLT") : 0;
+    csv << hemocell.iter << ","
+        << std::fixed << std::setprecision(4) << (hemocell.iter * param::dt * 1000.0) << ","
+        << (fi.max * to_mms) << ","
+        << (fi.avg * to_mms) << ","
+        << eta_rel << ","
+        << (pi.avg * to_pn) << ","
+        << (pi.max * to_pn) << ","
+        << n_rbc << ","
+        << n_plt << "\n";
+    csv.flush();
+  };
+  log_row();
+
+  while (hemocell.iter < tmax)
+  {
+    hemocell.iterate();
+
+    setExternalVector(*hemocell.lattice,
+                      hemocell.lattice->getBoundingBox(),
+                      DESCRIPTOR<T>::ExternalField::forceBeginsAt,
+                      driving_force);
+
+    if (hemocell.iter % tmeas == 0)
+    {
+      log_row();
+      hemocell.writeOutput();
+    }
+  }
+
+  csv.close();
+  std::cout << "[HemoCell 2.6] Complete: iter=" << hemocell.iter
+            << " dx=" << param::dx << " dt=" << param::dt
+            << " tau=" << param::tau << std::endl;
+  return 0;
+}

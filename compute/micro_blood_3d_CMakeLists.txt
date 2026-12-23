@@ -1,0 +1,5 @@
+get_filename_component(EXEC_NAME ${CMAKE_CURRENT_SOURCE_DIR} NAME)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "/opt/hemocell/bin")
+add_executable(${EXEC_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/${EXEC_NAME}.cpp")
+target_link_libraries(${EXEC_NAME} ${PROJECT_NAME})
+target_link_libraries(${EXEC_NAME} ${HDF5_C_HL_LIBRARIES} ${HDF5_LIBRARIES})

@@ -1,0 +1,230 @@
+export interface Env {
+  HEMOCELL_KV: KVNamespace;
+  RATE_LIMIT_KV: KVNamespace;
+  COMPUTE_BASE_URL?: string;
+  COMPUTE_AUTH_TOKEN?: string;
+  ALLOWED_ORIGIN: string;
+  MAX_RUNS_PER_IP_PER_HOUR: string;
+  ASSETS?: Fetcher;
+}
+
+interface HemoSimParams {
+  scenario: 'capillary_parachute' | 'arteriole_margination' | 'stenosis_thrombus' | 'sickle_stiff_rbc';
+  vessel_diameter_um: number;
+  hematocrit_pct: number;
+  pressure_grad_kpa_mm: number;
+  rbc_stiffness_scale: number;
+  stenosis_pct: number;
+}
+
+const VALID_FILES = new Set([
+  'metrics.json',
+  'bundle_0.json',
+  'bundle_1.json',
+  'bundle_2.json',
+  'bundle_3.json',
+]);
+
+function corsHeaders(env: Env): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  };
+}
+
+function jsonResp(data: unknown, status: number, env: Env): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(env) },
+  });
+}
+
+function normalize(raw: Partial<HemoSimParams>): HemoSimParams {
+  const sRaw = String(raw.scenario ?? 'stenosis_thrombus').toLowerCase().trim();
+  const scenario: HemoSimParams['scenario'] =
+    sRaw === 'capillary_parachute'
+      ? 'capillary_parachute'
+      : sRaw === 'arteriole_margination'
+        ? 'arteriole_margination'
+        : sRaw === 'sickle_stiff_rbc'
+          ? 'sickle_stiff_rbc'
+          : 'stenosis_thrombus';
+  const vessel_diameter_um = Number(Math.min(Math.max(Number(raw.vessel_diameter_um ?? 22.0), 10.0), 26.0).toFixed(1));
+  const hematocrit_pct = Number(Math.min(Math.max(Number(raw.hematocrit_pct ?? 22), 8), 32).toFixed(0));
+  const pressure_grad_kpa_mm = Number(Math.min(Math.max(Number(raw.pressure_grad_kpa_mm ?? 2.4), 0.6), 6.0).toFixed(2));
+  const rbc_stiffness_scale = Number(Math.min(Math.max(Number(raw.rbc_stiffness_scale ?? 1.0), 0.5), 6.0).toFixed(2));
+  const stenosis_pct = Number(Math.min(Math.max(Number(raw.stenosis_pct ?? 42), 0), 55).toFixed(0));
+  return {
+    scenario,
+    vessel_diameter_um,
+    hematocrit_pct,
+    pressure_grad_kpa_mm,
+    rbc_stiffness_scale,
+    stenosis_pct,
+  };
+}
+
+async function caseKeyOf(p: HemoSimParams): Promise<string> {
+  const canonical =
+    `hemocell1|s=${p.scenario}|d=${p.vessel_diameter_um.toFixed(1)}|h=${p.hematocrit_pct.toFixed(0)}|` +
+    `dp=${p.pressure_grad_kpa_mm.toFixed(2)}|st=${p.rbc_stiffness_scale.toFixed(2)}|th=${p.stenosis_pct.toFixed(0)}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 16);
+}
+
+function buildUrls(caseKey: string) {
+  return {
+    metrics: `/api/results/${caseKey}/metrics.json`,
+    bundles: [
+      `/api/results/${caseKey}/bundle_0.json`,
+      `/api/results/${caseKey}/bundle_1.json`,
+      `/api/results/${caseKey}/bundle_2.json`,
+      `/api/results/${caseKey}/bundle_3.json`,
+    ],
+  };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders(env) });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (!path.startsWith('/api/')) {
+      if (env.ASSETS) return env.ASSETS.fetch(request);
+      return new Response('Not Found', { status: 404 });
+    }
+
+    if (path === '/api/health') {
+      return jsonResp(
+        {
+          status: 'ok',
+          service: 'hemocell-rbc-thrombus-cloud',
+          solver: 'HemoCell 2.6 + Palabos D3Q19 LBM-IBM (Zavodszky 2017 High-Order RBC + Oblate PLT)',
+          compute_configured: Boolean(env.COMPUTE_BASE_URL),
+        },
+        200,
+        env
+      );
+    }
+
+    if (path === '/api/cases' && request.method === 'GET') {
+      const raw = await env.HEMOCELL_KV.get('index:cases');
+      return jsonResp({ cases: raw ? JSON.parse(raw) : [] }, 200, env);
+    }
+
+    const resMatch = path.match(/^\/api\/results\/([a-f0-9]{16})\/([a-z0-9_.-]+)$/);
+    if (resMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+      const [, caseKey, fname] = resMatch;
+      if (!VALID_FILES.has(fname)) return jsonResp({ error: 'Invalid file' }, 400, env);
+      const val = await env.HEMOCELL_KV.get(`case:${caseKey}:${fname}`);
+      if (!val) return jsonResp({ error: 'Not found in KV' }, 404, env);
+      return new Response(request.method === 'HEAD' ? null : val, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          ...corsHeaders(env),
+        },
+      });
+    }
+
+    if (path === '/api/simulate' && request.method === 'POST') {
+      let body: Partial<HemoSimParams> & { force?: boolean } = {};
+      try {
+        body = (await request.json()) as Partial<HemoSimParams> & { force?: boolean };
+      } catch {
+        return jsonResp({ error: 'Invalid JSON body' }, 400, env);
+      }
+
+      const params = normalize(body);
+      const caseKey = await caseKeyOf(params);
+
+      if (!body.force) {
+        const cachedRaw = await env.HEMOCELL_KV.get(`case:${caseKey}:metrics.json`);
+        if (cachedRaw) {
+          return jsonResp(
+            {
+              status: 'ok',
+              cached: true,
+              backend: 'cloudflare-kv-cache',
+              case_key: caseKey,
+              metrics: JSON.parse(cachedRaw),
+              urls: buildUrls(caseKey),
+            },
+            200,
+            env
+          );
+        }
+      }
+
+      if (!env.COMPUTE_BASE_URL) return jsonResp({ error: 'COMPUTE_BASE_URL missing' }, 503, env);
+
+      const ip = request.headers.get('CF-Connecting-IP') || 'anon';
+      const hourBucket = Math.floor(Date.now() / 3600000);
+      const rlKey = `rl:hemocell:${ip}:${hourBucket}`;
+      const limit = Math.max(1, parseInt(env.MAX_RUNS_PER_IP_PER_HOUR || '30', 10));
+      const used = parseInt((await env.RATE_LIMIT_KV.get(rlKey)) || '0', 10);
+      if (used >= limit) return jsonResp({ error: `Hourly cloud quota reached (${limit}/hr).` }, 429, env);
+
+      const base = env.COMPUTE_BASE_URL.replace(/\/$/, '');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (env.COMPUTE_AUTH_TOKEN) headers['Authorization'] = `Bearer ${env.COMPUTE_AUTH_TOKEN}`;
+
+      const modalRes = await fetch(`${base}/simulate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(params),
+      });
+      if (!modalRes.ok) {
+        const errText = await modalRes.text();
+        return jsonResp({ error: `HemoCell Cloud LBM-IBM failed (${modalRes.status}): ${errText.slice(0, 600)}` }, 502, env);
+      }
+
+      const payload = (await modalRes.json()) as {
+        metrics: { case_key?: string } & Record<string, unknown>;
+        bundles: Record<string, unknown>;
+      };
+
+      const writes: Promise<void>[] = [
+        env.HEMOCELL_KV.put(`case:${caseKey}:metrics.json`, JSON.stringify(payload.metrics)),
+      ];
+      for (const [bname, bdata] of Object.entries(payload.bundles || {})) {
+        if (VALID_FILES.has(bname) && bdata) {
+          writes.push(env.HEMOCELL_KV.put(`case:${caseKey}:${bname}`, JSON.stringify(bdata)));
+        }
+      }
+      await Promise.all(writes);
+
+      const idxRaw = await env.HEMOCELL_KV.get('index:cases');
+      const idxList: Array<{ case_key: string }> = idxRaw ? JSON.parse(idxRaw) : [];
+      const updated = [payload.metrics as { case_key: string }, ...idxList.filter((x) => x.case_key !== caseKey)].slice(0, 24);
+      await Promise.all([
+        env.HEMOCELL_KV.put('index:cases', JSON.stringify(updated)),
+        env.RATE_LIMIT_KV.put(rlKey, String(used + 1), { expirationTtl: 3900 }),
+      ]);
+
+      return jsonResp(
+        {
+          status: 'ok',
+          cached: false,
+          backend: 'modal-hemocell-lbm-ibm-3d',
+          case_key: caseKey,
+          metrics: payload.metrics,
+          urls: buildUrls(caseKey),
+        },
+        200,
+        env
+      );
+    }
+
+    return jsonResp({ error: 'Not found' }, 404, env);
+  },
+};
