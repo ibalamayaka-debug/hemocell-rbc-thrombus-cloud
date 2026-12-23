@@ -166,6 +166,31 @@ namespace
         return (r_curv >= r_eff);
       }
 
+      if (geo_mode == 7)
+      {
+        // 360-deg symmetric fusiform micro-aneurysm barrel bulge -> slow annular plasma pocket around RBC core jet!
+        const double x_rel = dx / (0.22 * static_cast<double>(nx));
+        const double env = std::exp(-x_rel * x_rel);
+        const double r_eff = radius_lu * (1.0 + std::max(0.28, 0.95 * stenosis_frac) * env);
+        return (r_cyl >= r_eff);
+      }
+
+      if (geo_mode == 8)
+      {
+        // Micro-venular bicuspid valve orifice: opposing top & bottom thin leaflet baffles creating central slit jet!
+        if (d_cyl >= 0.0)
+          return true;
+        const double x_v = (static_cast<double>(x) - 0.48 * static_cast<double>(nx)) / (0.065 * static_cast<double>(nx));
+        const double z_rel = dz / (0.88 * radius_lu);
+        const double env = std::exp(-x_v * x_v) * std::exp(-0.40 * z_rel * z_rel);
+        const double flap_h = std::max(0.26, 0.92 * stenosis_frac) * radius_lu;
+        const double y_bot = (yc - radius_lu) + flap_h * env;
+        const double y_top = (yc + radius_lu) - flap_h * env;
+        if (static_cast<double>(y) <= y_bot || static_cast<double>(y) >= y_top)
+          return true;
+        return false;
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

@@ -54,6 +54,8 @@ class HemoSimParams:
             "polycythemia_sludge",
             "vasospasm_focal",
             "curved_arteriole_dean",
+            "fusiform_micro_aneurysm",
+            "venular_micro_valve",
             "capillary_parachute",
             "arteriole_margination",
             "stenosis_thrombus",
@@ -211,6 +213,9 @@ def _r_eff_um(x: float, lx_um: float, r_um: float, sten_frac: float, geo_mode: i
             x_p = (x - 0.25 * lx_um) / (0.16 * lx_um)
             return r_um * (1.0 - 0.45 * sten_frac * math.exp(-x_p * x_p))
         return r_um
+    if geo_mode == 7:
+        x_rel = (x - 0.5 * lx_um) / (0.22 * lx_um)
+        return r_um * (1.0 + max(0.28, 0.95 * sten_frac) * math.exp(-x_rel * x_rel))
     return r_um
 
 
@@ -240,7 +245,15 @@ def _write_configs_and_pack_cells(
                 else (
                     4
                     if p.scenario == "tandem_micro_thrombi"
-                    else (5 if p.scenario == "vasospasm_focal" else (6 if p.scenario == "curved_arteriole_dean" else 0))
+                    else (
+                        5
+                        if p.scenario == "vasospasm_focal"
+                        else (
+                            6
+                            if p.scenario == "curved_arteriole_dean"
+                            else (7 if p.scenario == "fusiform_micro_aneurysm" else (8 if p.scenario == "venular_micro_valve" else 0))
+                        )
+                    )
                 )
             )
         )
@@ -252,6 +265,11 @@ def _write_configs_and_pack_cells(
         ny = int(math.ceil(yc_lu + 2.08 * radius_lu * aneurysm_frac)) + 4
     elif geo_mode == 6:
         ny = nz + int(math.ceil(0.64 * radius_lu))
+        yc_lu = 0.5 * (ny - 1)
+    elif geo_mode == 7:
+        bulge = max(0.28, 0.95 * (p.stenosis_pct / 100.0))
+        nz = int(math.ceil(2.0 * radius_lu * (1.0 + bulge))) + 6
+        ny = nz
         yc_lu = 0.5 * (ny - 1)
     else:
         ny = nz
@@ -296,12 +314,23 @@ def _write_configs_and_pack_cells(
                 return False
             if d_sac < 0.0 and y > y_clot - margin_um:
                 return False
-        elif geo_mode in (2, 3, 5, 6):
+        elif geo_mode in (2, 3, 5, 6, 7):
             y_ax = _curved_y_axis_um(x, lx_actual, yc_um, r_um, geo_mode)
             dy = y - y_ax
             dz = z - zc_um
             r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
             if math.hypot(dy, dz) > (r_lim - margin_um):
+                return False
+        elif geo_mode == 8:
+            dy = y - yc_um
+            dz = z - zc_um
+            if math.hypot(dy, dz) > (r_um - margin_um):
+                return False
+            x_v = (x - 0.48 * lx_actual) / (0.065 * lx_actual)
+            z_env = math.exp(-0.40 * (dz / (0.88 * r_um)) ** 2)
+            flap_h = max(0.26, 0.92 * sten_frac) * r_um
+            env = math.exp(-x_v * x_v) * z_env
+            if y < (yc_um - r_um) + flap_h * env + margin_um or y > (yc_um + r_um) - flap_h * env - margin_um:
                 return False
         elif geo_mode == 4:
             dy = y - yc_um
@@ -827,7 +856,7 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
     for x in xs:
-        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6) else r
+        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6, 7) else r
         y_ax = _curved_y_axis_um(float(x), lx, yc, r, geo_mode)
         for th in ths:
             pts.append((x, y_ax + r_loc * math.cos(th), zc + r_loc * math.sin(th)))
@@ -898,7 +927,30 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_dual
 
-    if geo_mode in (3, 5, 6) or sten <= 0.01:
+    if geo_mode == 8:
+        # Render opposing bicuspid micro-venular valve baffles via SDF contour
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs_g = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys_g = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs_g = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs_g, ys_g, zs_g, indexing="ij")
+        R_cyl = np.hypot(Y - yc, Z - zc)
+        env = np.exp(-((X - 0.48 * lx) / (0.065 * lx)) ** 2) * np.exp(-0.40 * ((Z - zc) / (0.88 * r)) ** 2)
+        flap_h = max(0.26, 0.92 * sten) * r
+        y_bot = (yc - r) + flap_h * env
+        y_top = (yc + r) - flap_h * env
+        phi_v1 = np.maximum(R_cyl - (r + 0.1), Y - y_bot)
+        phi_v2 = np.maximum(R_cyl - (r + 0.1), y_top - Y)
+        vtp_valve = _contour_sdf_to_vtp(
+            np.minimum(phi_v1, phi_v2),
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=10,
+        )
+        return vtp_vessel, vtp_valve
+
+    if geo_mode in (3, 5, 6, 7) or sten <= 0.01:
         return vtp_vessel, ""
 
     tx_n, tz_n = 44, 34
@@ -972,11 +1024,17 @@ def _build_slice_and_streamlines(
                 d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
                 if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
                     inside = True
-            elif geo_mode in (2, 3, 5, 6):
+            elif geo_mode in (2, 3, 5, 6, 7):
                 r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
                 y_ax = _curved_y_axis_um(x, lx, yc, r, geo_mode)
                 if abs(y - y_ax) <= r_loc + 0.35 * dx:
                     inside = True
+            elif geo_mode == 8:
+                if abs(y - yc) <= r + 0.35 * dx:
+                    env = math.exp(-((x - 0.48 * lx) / (0.065 * lx)) ** 2)
+                    flap_h = max(0.26, 0.92 * sten) * r
+                    if y >= (yc - r) + flap_h * env - 0.35 * dx and y <= (yc + r) - flap_h * env + 0.35 * dx:
+                        inside = True
             elif geo_mode == 4:
                 if abs(y - yc) <= r + 0.35 * dx:
                     bump_h = sten * (2.0 * r)

@@ -7,6 +7,8 @@ export type ScenarioMode =
   | 'polycythemia_sludge'
   | 'vasospasm_focal'
   | 'curved_arteriole_dean'
+  | 'fusiform_micro_aneurysm'
+  | 'venular_micro_valve'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'
