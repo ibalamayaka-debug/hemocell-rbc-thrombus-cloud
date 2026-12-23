@@ -186,6 +186,14 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🎛️ 错列双微柱 DLD 血细胞分选芯片 (红细胞蛇行侧移 · D=22 µm)',
+      p: { scenario: 'dual_pillar_microfilter', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 52 },
+    },
+    {
+      label: '⏳ 双叶哑铃型微动脉瘤 (双腔血小板级联淤滞 · D=18 µm)',
+      p: { scenario: 'bilobed_micro_aneurysm', vessel_diameter_um: 18.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 56 },
+    },
+    {
       label: '🔱 毛细血管微柱分流劈裂 (红细胞骑跨与血浆撇取 · D=22 µm)',
       p: { scenario: 'bifurcating_capillary_pinch', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 48 },
     },
@@ -318,6 +326,8 @@ export const App: React.FC = () => {
               <option value="spiral_micro_coil">{t.scenSpiralCoil}</option>
               <option value="bifurcating_capillary_pinch">{t.scenBifurcPinch}</option>
               <option value="beaded_fmd_microvessel">{t.scenBeadedFmd}</option>
+              <option value="dual_pillar_microfilter">{t.scenDldFilter}</option>
+              <option value="bilobed_micro_aneurysm">{t.scenBilobedMicro}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>

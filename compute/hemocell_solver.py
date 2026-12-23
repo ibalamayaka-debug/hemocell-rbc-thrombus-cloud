@@ -62,6 +62,8 @@ class HemoSimParams:
             "spiral_micro_coil",
             "bifurcating_capillary_pinch",
             "beaded_fmd_microvessel",
+            "dual_pillar_microfilter",
+            "bilobed_micro_aneurysm",
             "capillary_parachute",
             "arteriole_margination",
             "stenosis_thrombus",
@@ -231,6 +233,12 @@ def _r_eff_um(x: float, lx_um: float, r_um: float, sten_frac: float, geo_mode: i
         # Periodic 3-bead fibromuscular micro-arteriole (alternating dilations & micro-throats)
         amp = 0.34 * max(0.30, sten_frac)
         return r_um * (1.0 + amp * math.sin(6.0 * math.pi * x / max(lx_um, 1e-6)))
+    if geo_mode == 16:
+        # Twin-sac bilobed microvascular dumbbell aneurysm (two sequential sacs at 0.33*Lx & 0.67*Lx)
+        amp = max(0.24, 0.72 * sten_frac)
+        e1 = math.exp(-((x - 0.33 * lx_um) / (0.12 * lx_um)) ** 2)
+        e2 = math.exp(-((x - 0.67 * lx_um) / (0.12 * lx_um)) ** 2)
+        return r_um * (1.0 + amp * max(e1, 0.94 * e2))
     return r_um
 
 
@@ -295,7 +303,15 @@ def _write_configs_and_pack_cells(
                                                     else (
                                                         13
                                                         if p.scenario == "bifurcating_capillary_pinch"
-                                                        else (14 if p.scenario == "beaded_fmd_microvessel" else 0)
+                                                        else (
+                                                            14
+                                                            if p.scenario == "beaded_fmd_microvessel"
+                                                            else (
+                                                                15
+                                                                if p.scenario == "dual_pillar_microfilter"
+                                                                else (16 if p.scenario == "bilobed_micro_aneurysm" else 0)
+                                                            )
+                                                        )
                                                     )
                                                 )
                                             )
@@ -331,8 +347,8 @@ def _write_configs_and_pack_cells(
         nz = nz + hel_pad
         ny = nz
         yc_lu = 0.5 * (ny - 1)
-    elif geo_mode == 14:
-        bead_pad = int(math.ceil(0.85 * radius_lu))
+    elif geo_mode in (14, 16):
+        bead_pad = int(math.ceil(1.05 * radius_lu)) if geo_mode == 16 else int(math.ceil(0.85 * radius_lu))
         nz = nz + bead_pad
         ny = nz
         yc_lu = 0.5 * (ny - 1)
@@ -379,13 +395,23 @@ def _write_configs_and_pack_cells(
                 return False
             if d_sac < 0.0 and y > y_clot - margin_um:
                 return False
-        elif geo_mode in (2, 3, 5, 6, 7, 12, 14):
+        elif geo_mode in (2, 3, 5, 6, 7, 12, 14, 16):
             y_ax = _curved_y_axis_um(x, lx_actual, yc_um, r_um, geo_mode)
             z_ax = _curved_z_axis_um(x, lx_actual, zc_um, r_um, geo_mode)
             dy = y - y_ax
             dz = z - z_ax
             r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
             if math.hypot(dy, dz) > (r_lim - margin_um):
+                return False
+        elif geo_mode == 15:
+            dy = y - yc_um
+            dz = z - zc_um
+            if math.hypot(dy, dz) > (r_um - margin_um):
+                return False
+            r_p = min(0.32, max(0.16, 0.42 * sten_frac)) * r_um
+            if math.hypot(x - 0.36 * lx_actual, dy - 0.30 * r_um) < (r_p + margin_um):
+                return False
+            if math.hypot(x - 0.64 * lx_actual, dy + 0.30 * r_um) < (r_p + margin_um):
                 return False
         elif geo_mode == 13:
             dy = y - yc_um
@@ -963,7 +989,7 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
     for x in xs:
-        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6, 7, 12, 14) else r
+        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6, 7, 12, 14, 16) else r
         y_ax = _curved_y_axis_um(float(x), lx, yc, r, geo_mode)
         z_ax = _curved_z_axis_um(float(x), lx, zc, r, geo_mode)
         for th in ths:
@@ -1152,7 +1178,27 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_post
 
-    if geo_mode in (3, 5, 6, 7, 12, 14) or sten <= 0.01:
+    if geo_mode == 15:
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs_g = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys_g = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs_g = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs_g, ys_g, zs_g, indexing="ij")
+        R_cyl = np.hypot(Y - yc, Z - zc)
+        r_p = min(0.32, max(0.16, 0.42 * sten)) * r
+        D1 = np.hypot(X - 0.36 * lx, (Y - yc) - 0.30 * r) - r_p
+        D2 = np.hypot(X - 0.64 * lx, (Y - yc) + 0.30 * r) - r_p
+        phi_posts = np.maximum(R_cyl - (r + 0.1), np.minimum(D1, D2))
+        vtp_posts = _contour_sdf_to_vtp(
+            phi_posts,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=10,
+        )
+        return vtp_vessel, vtp_posts
+
+    if geo_mode in (3, 5, 6, 7, 12, 14, 16) or sten <= 0.01:
         return vtp_vessel, ""
 
     tx_n, tz_n = 44, 34
@@ -1226,12 +1272,20 @@ def _build_slice_and_streamlines(
                 d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
                 if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
                     inside = True
-            elif geo_mode in (2, 3, 5, 6, 7, 12, 14):
+            elif geo_mode in (2, 3, 5, 6, 7, 12, 14, 16):
                 r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
                 y_ax = _curved_y_axis_um(x, lx, yc, r, geo_mode)
                 z_ax = _curved_z_axis_um(x, lx, zc, r, geo_mode)
                 if math.hypot(y - y_ax, zc - z_ax) <= r_loc + 0.35 * dx:
                     inside = True
+            elif geo_mode == 15:
+                if abs(y - yc) <= r + 0.35 * dx:
+                    r_p = min(0.32, max(0.16, 0.42 * sten)) * r
+                    if (
+                        math.hypot(x - 0.36 * lx, (y - yc) - 0.30 * r) >= r_p - 0.35 * dx
+                        and math.hypot(x - 0.64 * lx, (y - yc) + 0.30 * r) >= r_p - 0.35 * dx
+                    ):
+                        inside = True
             elif geo_mode == 13:
                 if abs(y - yc) <= r + 0.35 * dx:
                     r_post = min(0.46, max(0.20, 0.58 * sten)) * r

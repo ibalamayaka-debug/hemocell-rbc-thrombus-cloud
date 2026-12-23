@@ -297,6 +297,27 @@ namespace
         return (std::sqrt(dy * dy + dz * dz) >= r_eff);
       }
 
+      if (geo_mode == 15)
+      {
+        // Staggered Twin DLD Microfluidic RBC-Sorting Pillars (deterministic lateral displacement!)
+        if (d_cyl >= 0.0)
+          return true;
+        const double r_p = std::min(0.32, std::max(0.16, 0.42 * stenosis_frac)) * radius_lu;
+        const double d1 = std::sqrt(std::pow(static_cast<double>(x) - 0.36 * static_cast<double>(nx), 2.0) + std::pow(dy - 0.30 * radius_lu, 2.0));
+        const double d2 = std::sqrt(std::pow(static_cast<double>(x) - 0.64 * static_cast<double>(nx), 2.0) + std::pow(dy + 0.30 * radius_lu, 2.0));
+        return (d1 <= r_p || d2 <= r_p);
+      }
+
+      if (geo_mode == 16)
+      {
+        // Twin-Sac Bilobed Microvascular Dumbbell Aneurysm (dual expansion vortices at 0.33*nx & 0.67*nx)
+        const double amp = std::max(0.24, 0.72 * stenosis_frac);
+        const double e1 = std::exp(-std::pow((static_cast<double>(x) - 0.33 * static_cast<double>(nx)) / (0.12 * static_cast<double>(nx)), 2.0));
+        const double e2 = std::exp(-std::pow((static_cast<double>(x) - 0.67 * static_cast<double>(nx)) / (0.12 * static_cast<double>(nx)), 2.0));
+        const double r_eff = radius_lu * (1.0 + amp * std::max(e1, 0.94 * e2));
+        return (std::sqrt(dy * dy + dz * dz) >= r_eff);
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

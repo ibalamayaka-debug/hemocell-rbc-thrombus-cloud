@@ -15,6 +15,8 @@ export type ScenarioMode =
   | 'spiral_micro_coil'
   | 'bifurcating_capillary_pinch'
   | 'beaded_fmd_microvessel'
+  | 'dual_pillar_microfilter'
+  | 'bilobed_micro_aneurysm'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'
