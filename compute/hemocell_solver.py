@@ -50,6 +50,8 @@ class HemoSimParams:
             "stent_strut_thrombus",
             "concentric_venturi_hemolysis",
             "malaria_microembolism",
+            "tandem_micro_thrombi",
+            "polycythemia_sludge",
             "capillary_parachute",
             "arteriole_margination",
             "stenosis_thrombus",
@@ -212,7 +214,11 @@ def _write_configs_and_pack_cells(
     geo_mode = (
         1
         if p.scenario == "micro_aneurysm_stasis"
-        else (2 if p.scenario == "stent_strut_thrombus" else (3 if p.scenario == "concentric_venturi_hemolysis" else 0))
+        else (
+            2
+            if p.scenario == "stent_strut_thrombus"
+            else (3 if p.scenario == "concentric_venturi_hemolysis" else (4 if p.scenario == "tandem_micro_thrombi" else 0))
+        )
     )
     aneurysm_frac = 1.0 if geo_mode == 1 else 0.0
     nz = int(math.ceil(2.0 * radius_lu)) + 6
@@ -267,6 +273,17 @@ def _write_configs_and_pack_cells(
             dz = z - zc_um
             r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
             if math.hypot(dy, dz) > (r_lim - margin_um):
+                return False
+        elif geo_mode == 4:
+            dy = y - yc_um
+            dz = z - zc_um
+            if math.hypot(dy, dz) > (r_um - margin_um):
+                return False
+            z_env = math.exp(-0.65 * (dz / (0.80 * r_um)) ** 2)
+            bump_h = sten_frac * (2.0 * r_um)
+            y_bot = (yc_um - r_um) + bump_h * math.exp(-((x - 0.32 * lx_actual) / (0.14 * lx_actual)) ** 2) * z_env
+            y_top = (yc_um + r_um) - bump_h * math.exp(-((x - 0.68 * lx_actual) / (0.14 * lx_actual)) ** 2) * z_env
+            if y < y_bot + margin_um or y > y_top - margin_um:
                 return False
         else:
             dy = y - yc_um
@@ -827,6 +844,30 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_stent
 
+    if geo_mode == 4:
+        # Render dual alternating serpentine mural thrombi (bottom @ 0.32*Lx, top @ 0.68*Lx) via SDF contour
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs_g = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys_g = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs_g = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs_g, ys_g, zs_g, indexing="ij")
+        R_cyl = np.hypot(Y - yc, Z - zc)
+        z_env = np.exp(-0.65 * ((Z - zc) / (0.80 * r)) ** 2)
+        bump_h = sten * (2.0 * r)
+        y_bot = (yc - r) + bump_h * np.exp(-((X - 0.32 * lx) / (0.14 * lx)) ** 2) * z_env
+        y_top = (yc + r) - bump_h * np.exp(-((X - 0.68 * lx) / (0.14 * lx)) ** 2) * z_env
+        phi_t1 = np.maximum(R_cyl - (r + 0.1), Y - y_bot)
+        phi_t2 = np.maximum(R_cyl - (r + 0.1), y_top - Y)
+        phi_dual = np.minimum(phi_t1, phi_t2)
+        vtp_dual = _contour_sdf_to_vtp(
+            phi_dual,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=12,
+        )
+        return vtp_vessel, vtp_dual
+
     if geo_mode == 3 or sten <= 0.01:
         return vtp_vessel, ""
 
@@ -905,6 +946,13 @@ def _build_slice_and_streamlines(
                 r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
                 if abs(y - yc) <= r_loc + 0.35 * dx:
                     inside = True
+            elif geo_mode == 4:
+                if abs(y - yc) <= r + 0.35 * dx:
+                    bump_h = sten * (2.0 * r)
+                    y_bot = (yc - r) + bump_h * math.exp(-((x - 0.32 * lx) / (0.14 * lx)) ** 2)
+                    y_top = (yc + r) - bump_h * math.exp(-((x - 0.68 * lx) / (0.14 * lx)) ** 2)
+                    if y >= y_bot - 0.35 * dx and y <= y_top + 0.35 * dx:
+                        inside = True
             else:
                 if abs(y - yc) <= r + 0.35 * dx:
                     y_th = _wall_y_thrombus_um(x, zc, lx, yc, zc, r, sten)

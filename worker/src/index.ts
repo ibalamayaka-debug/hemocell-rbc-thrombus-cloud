@@ -14,6 +14,8 @@ interface HemoSimParams {
     | 'stent_strut_thrombus'
     | 'concentric_venturi_hemolysis'
     | 'malaria_microembolism'
+    | 'tandem_micro_thrombi'
+    | 'polycythemia_sludge'
     | 'capillary_parachute'
     | 'arteriole_margination'
     | 'stenosis_thrombus'
@@ -59,7 +61,11 @@ function normalize(raw: Partial<HemoSimParams>): HemoSimParams {
           ? 'concentric_venturi_hemolysis'
           : sRaw === 'malaria_microembolism'
             ? 'malaria_microembolism'
-            : sRaw === 'capillary_parachute'
+            : sRaw === 'tandem_micro_thrombi'
+              ? 'tandem_micro_thrombi'
+              : sRaw === 'polycythemia_sludge'
+                ? 'polycythemia_sludge'
+                : sRaw === 'capillary_parachute'
               ? 'capillary_parachute'
               : sRaw === 'arteriole_margination'
                 ? 'arteriole_margination'
@@ -221,7 +227,7 @@ export default {
 
       const idxRaw = await env.HEMOCELL_KV.get('index:cases');
       const idxList: Array<{ case_key: string }> = idxRaw ? JSON.parse(idxRaw) : [];
-      const updated = [payload.metrics as { case_key: string }, ...idxList.filter((x) => x.case_key !== caseKey)].slice(0, 24);
+      const updated = [payload.metrics as { case_key: string }, ...idxList.filter((x) => x.case_key !== caseKey)].slice(0, 48);
       await Promise.all([
         env.HEMOCELL_KV.put('index:cases', JSON.stringify(updated)),
         env.RATE_LIMIT_KV.put(rlKey, String(used + 1), { expirationTtl: 3900 }),

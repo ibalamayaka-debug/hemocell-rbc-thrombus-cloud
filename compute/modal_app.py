@@ -70,7 +70,7 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v10-stent-venturi",
+            "rev": "v11-tandem-sludge",
             "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
                 "stent_strut_thrombus",

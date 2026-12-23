@@ -123,6 +123,23 @@ namespace
         return (r_cyl >= r_eff);
       }
 
+      if (geo_mode == 4)
+      {
+        // Dual alternating tandem mural thrombi (bottom wall @ 0.32*nx, top wall @ 0.68*nx) -> S-curve serpentine slalom!
+        if (d_cyl >= 0.0)
+          return true;
+        const double z_rel = dz / (0.80 * radius_lu);
+        const double z_env = std::exp(-0.65 * z_rel * z_rel);
+        const double bump_h = stenosis_frac * (2.0 * radius_lu);
+        const double x1_rel = (static_cast<double>(x) - 0.32 * static_cast<double>(nx)) / (0.14 * static_cast<double>(nx));
+        const double x2_rel = (static_cast<double>(x) - 0.68 * static_cast<double>(nx)) / (0.14 * static_cast<double>(nx));
+        const double y_bot = (yc - radius_lu) + bump_h * std::exp(-x1_rel * x1_rel) * z_env;
+        const double y_top = (yc + radius_lu) - bump_h * std::exp(-x2_rel * x2_rel) * z_env;
+        if (static_cast<double>(y) <= y_bot || static_cast<double>(y) >= y_top)
+          return true;
+        return false;
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

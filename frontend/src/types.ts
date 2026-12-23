@@ -3,6 +3,8 @@ export type ScenarioMode =
   | 'stent_strut_thrombus'
   | 'concentric_venturi_hemolysis'
   | 'malaria_microembolism'
+  | 'tandem_micro_thrombi'
+  | 'polycythemia_sludge'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

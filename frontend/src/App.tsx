@@ -186,6 +186,14 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🐍 微血管交替双血栓 S 型绕流 (上下双血栓 · 双峰剪切)',
+      p: { scenario: 'tandem_micro_thrombi', vessel_diameter_um: 22.0, hematocrit_pct: 20, pressure_grad_kpa_mm: 3.0, rbc_stiffness_scale: 1.0, stenosis_pct: 36 },
+    },
+    {
+      label: '🩸 真性红细胞增多症 32% 超高 Hct 淤滞 (慢流高黏)',
+      p: { scenario: 'polycythemia_sludge', vessel_diameter_um: 20.0, hematocrit_pct: 32, pressure_grad_kpa_mm: 1.4, rbc_stiffness_scale: 1.6, stenosis_pct: 15 },
+    },
+    {
       label: '⚙️ 微血管支架梁尾涡与支架内血栓 (双环支架 · D=22 µm)',
       p: { scenario: 'stent_strut_thrombus', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 48 },
     },
@@ -258,6 +266,8 @@ export const App: React.FC = () => {
               <option value="stent_strut_thrombus">{t.scenStent}</option>
               <option value="concentric_venturi_hemolysis">{t.scenVenturi}</option>
               <option value="malaria_microembolism">{t.scenMalaria}</option>
+              <option value="tandem_micro_thrombi">{t.scenTandem}</option>
+              <option value="polycythemia_sludge">{t.scenPolycyth}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>
@@ -376,7 +386,7 @@ export const App: React.FC = () => {
           <section className="panel-section">
             <div className="section-title"><Database size={14} /> {t.recentCases}</div>
             <div className="cache-list">
-              {cachedList.slice(0, 16).map((c) => (
+              {cachedList.map((c) => (
                 <button
                   key={c.case_key}
                   type="button"
