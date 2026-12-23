@@ -186,6 +186,14 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🔥 急性微动脉平滑肌痉挛缩窄 (长段 42% 缩窄 · 强形变)',
+      p: { scenario: 'vasospasm_focal', vessel_diameter_um: 22.0, hematocrit_pct: 20, pressure_grad_kpa_mm: 3.2, rbc_stiffness_scale: 1.0, stenosis_pct: 42 },
+    },
+    {
+      label: '〰️ 迂曲微动脉离心偏移 & 外壁血小板边集 (D=20 µm)',
+      p: { scenario: 'curved_arteriole_dean', vessel_diameter_um: 20.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 22 },
+    },
+    {
       label: '🐍 微血管交替双血栓 S 型绕流 (上下双血栓 · 双峰剪切)',
       p: { scenario: 'tandem_micro_thrombi', vessel_diameter_um: 22.0, hematocrit_pct: 20, pressure_grad_kpa_mm: 3.0, rbc_stiffness_scale: 1.0, stenosis_pct: 36 },
     },
@@ -268,6 +276,8 @@ export const App: React.FC = () => {
               <option value="malaria_microembolism">{t.scenMalaria}</option>
               <option value="tandem_micro_thrombi">{t.scenTandem}</option>
               <option value="polycythemia_sludge">{t.scenPolycyth}</option>
+              <option value="vasospasm_focal">{t.scenVasospasm}</option>
+              <option value="curved_arteriole_dean">{t.scenCurved}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>

@@ -140,6 +140,32 @@ namespace
         return false;
       }
 
+      if (geo_mode == 5)
+      {
+        // Acute muscular arteriolar vasospasm: elongated flat-top super-Gaussian smooth constriction tunnel!
+        const double x_rel = dx / (0.26 * static_cast<double>(nx));
+        const double x2 = x_rel * x_rel;
+        const double env = std::exp(-x2 * x2);
+        const double r_eff = radius_lu * (1.0 - 0.78 * stenosis_frac * env);
+        return (r_cyl >= r_eff);
+      }
+
+      if (geo_mode == 6)
+      {
+        // Periodic tortuous curved micro-arteriole (y_axis(x) = yc + 0.28*R*sin(2*pi*x/nx)) -> centrifugal RBC skewing!
+        const double amp = 0.28 * radius_lu;
+        const double y_ax = yc + amp * std::sin(2.0 * 3.14159265358979323846 * static_cast<double>(x) / static_cast<double>(nx));
+        const double dy_c = static_cast<double>(y) - y_ax;
+        const double r_curv = std::sqrt(dy_c * dy_c + dz * dz);
+        double r_eff = radius_lu;
+        if (stenosis_frac > 0.01)
+        {
+          const double x_p = (static_cast<double>(x) - 0.25 * static_cast<double>(nx)) / (0.16 * static_cast<double>(nx));
+          r_eff = radius_lu * (1.0 - 0.45 * stenosis_frac * std::exp(-x_p * x_p));
+        }
+        return (r_curv >= r_eff);
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

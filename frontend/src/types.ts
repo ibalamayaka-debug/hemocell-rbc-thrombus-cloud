@@ -5,6 +5,8 @@ export type ScenarioMode =
   | 'malaria_microembolism'
   | 'tandem_micro_thrombi'
   | 'polycythemia_sludge'
+  | 'vasospasm_focal'
+  | 'curved_arteriole_dean'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

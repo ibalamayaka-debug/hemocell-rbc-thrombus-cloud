@@ -52,6 +52,8 @@ class HemoSimParams:
             "malaria_microembolism",
             "tandem_micro_thrombi",
             "polycythemia_sludge",
+            "vasospasm_focal",
+            "curved_arteriole_dean",
             "capillary_parachute",
             "arteriole_margination",
             "stenosis_thrombus",
@@ -200,7 +202,22 @@ def _r_eff_um(x: float, lx_um: float, r_um: float, sten_frac: float, geo_mode: i
         # 360-deg symmetric concentric hourglass Venturi stenosis
         x_rel = (x - 0.5 * lx_um) / (0.20 * lx_um)
         return r_um * (1.0 - 0.92 * sten_frac * math.exp(-x_rel * x_rel))
+    if geo_mode == 5:
+        # Acute muscular arteriolar vasospasm: elongated super-Gaussian smooth tunnel
+        x_rel = (x - 0.5 * lx_um) / (0.26 * lx_um)
+        return r_um * (1.0 - 0.78 * sten_frac * math.exp(-(x_rel ** 4)))
+    if geo_mode == 6:
+        if sten_frac > 0.01:
+            x_p = (x - 0.25 * lx_um) / (0.16 * lx_um)
+            return r_um * (1.0 - 0.45 * sten_frac * math.exp(-x_p * x_p))
+        return r_um
     return r_um
+
+
+def _curved_y_axis_um(x: float, lx_um: float, yc_um: float, r_um: float, geo_mode: int) -> float:
+    if geo_mode == 6:
+        return yc_um + 0.28 * r_um * math.sin(2.0 * math.pi * x / max(lx_um, 1e-6))
+    return yc_um
 
 
 def _write_configs_and_pack_cells(
@@ -217,7 +234,15 @@ def _write_configs_and_pack_cells(
         else (
             2
             if p.scenario == "stent_strut_thrombus"
-            else (3 if p.scenario == "concentric_venturi_hemolysis" else (4 if p.scenario == "tandem_micro_thrombi" else 0))
+            else (
+                3
+                if p.scenario == "concentric_venturi_hemolysis"
+                else (
+                    4
+                    if p.scenario == "tandem_micro_thrombi"
+                    else (5 if p.scenario == "vasospasm_focal" else (6 if p.scenario == "curved_arteriole_dean" else 0))
+                )
+            )
         )
     )
     aneurysm_frac = 1.0 if geo_mode == 1 else 0.0
@@ -225,6 +250,9 @@ def _write_configs_and_pack_cells(
     if aneurysm_frac > 0.01:
         yc_lu = radius_lu + 3.0
         ny = int(math.ceil(yc_lu + 2.08 * radius_lu * aneurysm_frac)) + 4
+    elif geo_mode == 6:
+        ny = nz + int(math.ceil(0.64 * radius_lu))
+        yc_lu = 0.5 * (ny - 1)
     else:
         ny = nz
         yc_lu = 0.5 * (ny - 1)
@@ -268,8 +296,9 @@ def _write_configs_and_pack_cells(
                 return False
             if d_sac < 0.0 and y > y_clot - margin_um:
                 return False
-        elif geo_mode in (2, 3):
-            dy = y - yc_um
+        elif geo_mode in (2, 3, 5, 6):
+            y_ax = _curved_y_axis_um(x, lx_actual, yc_um, r_um, geo_mode)
+            dy = y - y_ax
             dz = z - zc_um
             r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
             if math.hypot(dy, dz) > (r_lim - margin_um):
@@ -792,15 +821,16 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_thrombus
 
-    # 1. Outer cylindrical vessel wall (or 360-deg hourglass Venturi wall in geo_mode==3)
+    # 1. Outer cylindrical vessel wall (or shaped wall in geo_mode 3/5/6)
     nu, nv = 64, 44
     xs = np.linspace(0.0, lx, nu)
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
     for x in xs:
-        r_loc = _r_eff_um(float(x), lx, r, sten, 3) if geo_mode == 3 else r
+        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6) else r
+        y_ax = _curved_y_axis_um(float(x), lx, yc, r, geo_mode)
         for th in ths:
-            pts.append((x, yc + r_loc * math.cos(th), zc + r_loc * math.sin(th)))
+            pts.append((x, y_ax + r_loc * math.cos(th), zc + r_loc * math.sin(th)))
     pts_arr = np.asarray(pts, dtype=np.float32)
     tris = []
     for i in range(nu - 1):
@@ -868,7 +898,7 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_dual
 
-    if geo_mode == 3 or sten <= 0.01:
+    if geo_mode in (3, 5, 6) or sten <= 0.01:
         return vtp_vessel, ""
 
     tx_n, tz_n = 44, 34
@@ -942,9 +972,10 @@ def _build_slice_and_streamlines(
                 d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
                 if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
                     inside = True
-            elif geo_mode in (2, 3):
+            elif geo_mode in (2, 3, 5, 6):
                 r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
-                if abs(y - yc) <= r_loc + 0.35 * dx:
+                y_ax = _curved_y_axis_um(x, lx, yc, r, geo_mode)
+                if abs(y - y_ax) <= r_loc + 0.35 * dx:
                     inside = True
             elif geo_mode == 4:
                 if abs(y - yc) <= r + 0.35 * dx:

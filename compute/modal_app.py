@@ -70,9 +70,13 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v11-tandem-sludge",
+            "rev": "v12-vasospasm-curved",
             "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
+                "vasospasm_focal",
+                "curved_arteriole_dean",
+                "tandem_micro_thrombi",
+                "polycythemia_sludge",
                 "stent_strut_thrombus",
                 "concentric_venturi_hemolysis",
                 "malaria_microembolism",
