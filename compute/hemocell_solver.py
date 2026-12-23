@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 HEMOCELL_BIN = "/opt/hemocell/bin/micro_blood_3d"
-DX_M = 0.65e-6        # 0.65 um physical lattice spacing (fast & resolves RBCs + PLTs cleanly)
+DX_M = 0.50e-6        # 0.50 um fine benchmark lattice spacing (2.0x more 3D cells + 4x finer 1280-tri RBCs)
 DX_UM = DX_M * 1e6
 NU_P = 1.1e-6         # Plasma kinematic viscosity [m^2/s]
 RHO_P = 1025.0        # Plasma density [kg/m^3]
@@ -72,7 +72,7 @@ class HemoSimParams:
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def _poly_to_ascii(poly) -> str:
+def _poly_to_vtp(poly) -> str:
     import vtk
 
     if poly is None or poly.GetNumberOfPoints() == 0:
@@ -80,9 +80,13 @@ def _poly_to_ascii(poly) -> str:
     w = vtk.vtkXMLPolyDataWriter()
     w.SetWriteToOutputString(True)
     w.SetInputData(poly)
-    w.SetDataModeToAscii()
+    w.SetDataModeToBinary()
+    w.SetCompressorTypeToZLib()
+    w.SetHeaderTypeToUInt32()
+    if hasattr(w, "SetIdTypeToInt32"):
+        w.SetIdTypeToInt32()
     if w.Write() != 1:
-        raise RuntimeError("Failed serializing VTP")
+        raise RuntimeError("Failed serializing binary-zlib VTP")
     return w.GetOutputString()
 
 
@@ -133,7 +137,7 @@ def _tris_to_vtp(
         nf.Update()
         pd = nf.GetOutput()
 
-    return _poly_to_ascii(pd)
+    return _poly_to_vtp(pd)
 
 
 def _wall_y_thrombus_um(x_um: float, z_um: float, lx_um: float, yc_um: float, zc_um: float, r_um: float, sten_frac: float) -> float:
@@ -164,8 +168,9 @@ def _write_configs_and_pack_cells(
     dp_dx_pam = p.pressure_grad_kpa_mm * 1.0e6
 
     # Simulation timesteps: 15 measurement intervals -> 16 frames (0..15)
+    # Fine 0.50 um lattice + 360-step cell-free warmup (~4.5x viscous diffusion time)
     n_intervals = 15
-    tmeas = 320 if nx * ny * nz < 60000 else 260
+    tmeas = 160 if nx * ny * nz < 100000 else 120
     tmax = n_intervals * tmeas
 
     # Pack non-overlapping 3D biconcave RBCs & oblate Platelets inside lumen
@@ -264,7 +269,7 @@ def _write_configs_and_pack_cells(
     <kVolume> {k_vol:.2f} </kVolume>
     <kArea> {k_area:.2f} </kArea>
     <kLink> {k_link:.2f} </kLink>
-    <minNumTriangles> 300 </minNumTriangles>
+    <minNumTriangles> 600 </minNumTriangles>
     <radius> 3.91e-6 </radius>
     <Volume> 90 </Volume>
 </MaterialModel>
@@ -320,15 +325,15 @@ def _write_configs_and_pack_cells(
     <cellsDeletedInfo>0</cellsDeletedInfo>
 </verbose>
 <parameters>
-    <warmup> 160 </warmup>
+    <warmup> 360 </warmup>
     <outputDirectory>output</outputDirectory>
     <checkpointDirectory>checkpoint</checkpointDirectory>
     <logDirectory>log</logDirectory>
     <logFile>logfile</logFile>
 </parameters>
 <ibm>
-    <stepMaterialEvery> 8 </stepMaterialEvery>
-    <stepParticleEvery> 2 </stepParticleEvery>
+    <stepMaterialEvery> 16 </stepMaterialEvery>
+    <stepParticleEvery> 4 </stepParticleEvery>
 </ibm>
 <domain>
     <nx> {nx} </nx>
@@ -348,7 +353,7 @@ def _write_configs_and_pack_cells(
     <blockSize> -1 </blockSize>
     <kBT> 4.100531391e-21 </kBT>
     <Re> 0.5 </Re>
-    <particleEnvelope> 20 </particleEnvelope>
+    <particleEnvelope> 26 </particleEnvelope>
     <kRep> 2.5e-22 </kRep>
     <RepCutoff> 0.85 </RepCutoff>
 </domain>
@@ -423,8 +428,8 @@ def _load_cells_h5(iter_dir: Path, prefix: str, lx_um: float, yc_um: float, zc_u
             if frc is not None and len(frc) == len(pos_um):
                 f_arr = np.asarray(frc, dtype=np.float32)
                 f_mag = np.linalg.norm(f_arr, axis=1) if f_arr.ndim == 2 else np.abs(f_arr)
-                # Convert to pN if stored in SI Newtons
-                if float(np.max(f_mag)) < 1e-6:
+                # HemoCell outputs Total force in SI Newtons -> convert cleanly to picoNewtons [pN]
+                if float(np.max(f_mag)) < 0.05:
                     f_mag = f_mag * 1.0e12
                 all_force.append(f_mag)
             else:
@@ -547,8 +552,8 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     r = geom["r_um"]
     sten = geom["sten_frac"]
 
-    # 1. Outer cylindrical vessel wall (44 axial x 32 circumferential)
-    nu, nv = 44, 32
+    # 1. Outer cylindrical vessel wall (64 axial x 44 circumferential for silky smooth rendering)
+    nu, nv = 64, 44
     xs = np.linspace(0.0, lx, nu)
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
@@ -578,7 +583,7 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     if sten <= 0.01:
         return vtp_vessel, ""
 
-    tx_n, tz_n = 30, 24
+    tx_n, tz_n = 44, 34
     txs = np.linspace(0.18 * lx, 0.82 * lx, tx_n)
     tzs = np.linspace(zc - 0.92 * r, zc + 0.92 * r, tz_n)
     t_pts = []
@@ -722,7 +727,7 @@ def _build_slice_and_streamlines(
     st.Update()
 
     out = st.GetOutput()
-    vtp_streams = _poly_to_ascii(out) if (out is not None and out.GetNumberOfLines() > 0) else ""
+    vtp_streams = _poly_to_vtp(out) if (out is not None and out.GetNumberOfLines() > 0) else ""
     return vtp_slice, vtp_streams
 
 
@@ -972,7 +977,7 @@ def run_hemocell_3d(params: HemoSimParams) -> Dict[str, Any]:
         metrics = {
             "case_key": ckey,
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "solver": "HemoCell 2.6 + Palabos D3Q19 LBM-IBM (Zavodszky 2017 High-Order RBC + Oblate PLT)",
+            "solver": "HemoCell 2.6 + Palabos D3Q19 Fine-Mesh (0.50 µm LBM + 1,280-tri High-Order RBC + Oblate PLT)",
             "params": asdict(p),
             "kpis": {
                 "peak_velocity_mms": round(peak_u, 2),

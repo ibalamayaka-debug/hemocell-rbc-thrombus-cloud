@@ -14,11 +14,22 @@ Interactive cloud-native 3D **cellular blood flow, red blood cell deformation, p
    - Modulated directly by `rbc_stiffness_scale` (`0.5×` soft healthy → `6.0×` stiffened sickle/malaria RBCs).
 3. **Oblate Ellipsoidal Platelets (`PltSimpleModel`) & Thrombosis Shear Risk**
    - Captures RBC axial migration, **Cell-Free Layer (CFL)** formation, **Platelet Margination** to the vessel wall, and pathological high-shear vWF unfolding zones ($\dot{\gamma} > 3{,}000\text{ s}^{-1}$) over a stenotic mural thrombus crest.
-4. **4 Clinical Microcirculation Presets**
-   - `stenosis_thrombus` — Stenotic mural thrombus & vWF high-shear platelet activation
-   - `arteriole_margination` — Fahraeus-Lindqvist Cell-Free Layer & platelet wall margination
-   - `capillary_parachute` — Single-file capillary RBC parachute/bullet folding
-   - `sickle_stiff_rbc` — Pathologically stiffened RBC microvascular resistance & high tension
+4. **4 Clinical Microcirculation Presets (Fine Mesh: `0.50 µm` LBM + `1,280-tri` Official Zavodszky RBCs)**
+   - `stenosis_thrombus` — Stenotic mural thrombus & vWF high-shear platelet activation (`88×50×50 = 220,000` cells)
+   - `arteriole_margination` — Fahraeus-Lindqvist Cell-Free Layer & platelet wall margination (`88×50×50 = 220,000` cells)
+   - `capillary_parachute` — Single-file capillary RBC parachute/bullet folding (`80×30×30 = 72,000` cells)
+   - `sickle_stiff_rbc` — Pathologically stiffened RBC microvascular resistance & high tension (`88×42×42 = 155,232` cells)
+
+## Mesh Refinement Study (Coarse `0.65 µm / 320-tri` vs Fine `0.50 µm / 1,280-tri`)
+
+| Case | Coarse Grid / RBC Mesh | Fine Grid / RBC Mesh | Key Physical & Numerical Improvements |
+|------|------------------------|----------------------|---------------------------------------|
+| `stenosis_thrombus` | `68×40×40` (108.8k) · 320-tri | `88×50×50` (220k) · 1,280-tri | Eliminated coarse-triangle force spike (`7,003 → 276.8 pN`), preserved `20` RBCs (vs `16`), sharper peak shear (`13,881 → 14,248 s⁻¹`) |
+| `arteriole_margination` | `68×40×40` (108.8k) · 320-tri | `88×50×50` (220k) · 1,280-tri | Poiseuille $U_{\max}/U_{\text{mean}}$ improved from `2.27` (13.5% error) to **`2.023` (1.1% from exact 2.00)**; eliminated `24,162 pN` force spike → `3.0 pN` |
+| `capillary_parachute` | `62×24×24` (35.7k) · 320-tri | `80×30×30` (72k) · 1,280-tri | Smooth non-zero membrane tension (`0.0 → 1.2 pN`), realistic Fahraeus-Lindqvist $\eta_{\text{rel}} = 1.04\times$, sharper 1.74 µm CFL |
+| `sickle_stiff_rbc` | `68×34×34` (78.6k) · 320-tri | `88×42×42` (155.2k) · 1,280-tri | Sharper stenotic shear (`9,656 → 9,930 s⁻¹`), clean `5×` stiffened force separation (`1.65 pN` mean vs `0.42 pN` healthy) without `1,410 pN` spike |
+
+All 16-frame 3D VTP meshes are serialized using **binary + ZLib compression** (`format="binary"`, `vtkZLibDataCompressor`), keeping each 4-frame bundle at ~4.4 MB even with 4× finer `1,280`-triangle RBC membranes.
 
 ## Development & Deployment
 

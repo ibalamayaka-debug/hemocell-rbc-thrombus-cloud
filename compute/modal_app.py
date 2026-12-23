@@ -70,8 +70,8 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v5",
-            "engine": "HemoCell-2.6-Palabos-D3Q19-LBM-IBM-3D",
+            "rev": "v8-fine-binvtp",
+            "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-3D",
             "scenarios": [
                 "capillary_parachute",
                 "arteriole_margination",

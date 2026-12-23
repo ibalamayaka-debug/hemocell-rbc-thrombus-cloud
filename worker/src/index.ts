@@ -107,7 +107,7 @@ export default {
         {
           status: 'ok',
           service: 'hemocell-rbc-thrombus-cloud',
-          solver: 'HemoCell 2.6 + Palabos D3Q19 LBM-IBM (Zavodszky 2017 High-Order RBC + Oblate PLT)',
+          solver: 'HemoCell 2.6 + Palabos D3Q19 Fine-Mesh (0.50 µm LBM + 1,280-tri Zavodszky RBC + Oblate PLT)',
           compute_configured: Boolean(env.COMPUTE_BASE_URL),
         },
         200,
