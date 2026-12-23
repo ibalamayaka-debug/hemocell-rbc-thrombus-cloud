@@ -9,7 +9,15 @@ export interface Env {
 }
 
 interface HemoSimParams {
-  scenario: 'micro_aneurysm_stasis' | 'capillary_parachute' | 'arteriole_margination' | 'stenosis_thrombus' | 'sickle_stiff_rbc';
+  scenario:
+    | 'micro_aneurysm_stasis'
+    | 'stent_strut_thrombus'
+    | 'concentric_venturi_hemolysis'
+    | 'malaria_microembolism'
+    | 'capillary_parachute'
+    | 'arteriole_margination'
+    | 'stenosis_thrombus'
+    | 'sickle_stiff_rbc';
   vessel_diameter_um: number;
   hematocrit_pct: number;
   pressure_grad_kpa_mm: number;
@@ -45,13 +53,19 @@ function normalize(raw: Partial<HemoSimParams>): HemoSimParams {
   const scenario: HemoSimParams['scenario'] =
     sRaw === 'micro_aneurysm_stasis'
       ? 'micro_aneurysm_stasis'
-      : sRaw === 'capillary_parachute'
-        ? 'capillary_parachute'
-        : sRaw === 'arteriole_margination'
-          ? 'arteriole_margination'
-          : sRaw === 'sickle_stiff_rbc'
-            ? 'sickle_stiff_rbc'
-            : 'stenosis_thrombus';
+      : sRaw === 'stent_strut_thrombus'
+        ? 'stent_strut_thrombus'
+        : sRaw === 'concentric_venturi_hemolysis'
+          ? 'concentric_venturi_hemolysis'
+          : sRaw === 'malaria_microembolism'
+            ? 'malaria_microembolism'
+            : sRaw === 'capillary_parachute'
+              ? 'capillary_parachute'
+              : sRaw === 'arteriole_margination'
+                ? 'arteriole_margination'
+                : sRaw === 'sickle_stiff_rbc'
+                  ? 'sickle_stiff_rbc'
+                  : 'stenosis_thrombus';
   const vessel_diameter_um = Number(Math.min(Math.max(Number(raw.vessel_diameter_um ?? 22.0), 10.0), 26.0).toFixed(1));
   const hematocrit_pct = Number(Math.min(Math.max(Number(raw.hematocrit_pct ?? 22), 8), 32).toFixed(0));
   const pressure_grad_kpa_mm = Number(Math.min(Math.max(Number(raw.pressure_grad_kpa_mm ?? 2.4), 0.6), 6.0).toFixed(2));

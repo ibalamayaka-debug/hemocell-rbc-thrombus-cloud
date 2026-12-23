@@ -41,14 +41,17 @@ namespace
     return std::min(a, b) - h * h * k * 0.25;
   }
 
-  // Analytical cylindrical microvessel with optional asymmetric mural thrombus bulge
-  // OR 3D saccular micro-aneurysm dome + low-shear fundus stasis clot
+  // Analytical cylindrical microvessel with optional:
+  //   geo_mode == 0: asymmetric mural platelet-fibrin thrombus bulge
+  //   geo_mode == 1: 3D saccular micro-aneurysm dome + low-shear fundus stasis clot
+  //   geo_mode == 2: dual 3D annular micro-stent struts protruding into lumen (in-stent thrombosis wake)
+  //   geo_mode == 3: 360-deg symmetric concentric hourglass Venturi stenosis (RBC hemolysis shear jet)
   class MicroVesselThrombusDomain3D : public plb::DomainFunctional3D
   {
   public:
     MicroVesselThrombusDomain3D(plint nx_, plint ny_, plint nz_,
                                 double radius_lu_, double stenosis_frac_,
-                                double aneurysm_frac_, double yc_lu_)
+                                double aneurysm_frac_, double yc_lu_, int geo_mode_)
       : nx(nx_)
       , ny(ny_)
       , nz(nz_)
@@ -58,6 +61,7 @@ namespace
       , yc(yc_lu_)
       , zc(0.5 * (nz_ - 1))
       , xc(0.5 * (nx_ - 1))
+      , geo_mode(geo_mode_)
     {}
 
     bool operator()(plint x, plint y, plint z) const override
@@ -65,9 +69,10 @@ namespace
       const double dx = static_cast<double>(x) - xc;
       const double dy = static_cast<double>(y) - yc;
       const double dz = static_cast<double>(z) - zc;
-      const double d_cyl = std::sqrt(dy * dy + dz * dz) - radius_lu;
+      const double r_cyl = std::sqrt(dy * dy + dz * dz);
+      const double d_cyl = r_cyl - radius_lu;
 
-      if (aneurysm_frac > 0.01)
+      if (geo_mode == 1 || aneurysm_frac > 0.01)
       {
         const double rx_a = 1.08 * radius_lu * aneurysm_frac;
         const double ry_a = 1.05 * radius_lu * aneurysm_frac;
@@ -92,6 +97,30 @@ namespace
             return true;
         }
         return false;
+      }
+
+      if (geo_mode == 2)
+      {
+        // Dual 3D annular micro-stent struts protruding inward from vessel wall at x = 0.34*nx & 0.66*nx
+        if (d_cyl >= 0.0)
+          return true;
+        const double h_strut = std::max(0.18, 0.42 * stenosis_frac) * radius_lu;
+        const double w_strut = 0.048 * static_cast<double>(nx);
+        const double x1 = 0.34 * static_cast<double>(nx);
+        const double x2 = 0.66 * static_cast<double>(nx);
+        const double e1 = std::exp(-std::pow((static_cast<double>(x) - x1) / w_strut, 2.0));
+        const double e2 = std::exp(-std::pow((static_cast<double>(x) - x2) / w_strut, 2.0));
+        const double r_eff = radius_lu - h_strut * std::max(e1, e2);
+        return (r_cyl >= r_eff);
+      }
+
+      if (geo_mode == 3)
+      {
+        // 360-deg symmetric concentric hourglass Venturi stenosis -> ultra-high-shear RBC hemolysis jet!
+        const double x_rel = dx / (0.20 * static_cast<double>(nx));
+        const double env   = std::exp(-x_rel * x_rel);
+        const double r_eff = radius_lu * (1.0 - 0.92 * stenosis_frac * env);
+        return (r_cyl >= r_eff);
       }
 
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
@@ -122,6 +151,7 @@ namespace
     plint  nx, ny, nz;
     double radius_lu, stenosis_frac, aneurysm_frac;
     double yc, zc, xc;
+    int    geo_mode;
   };
 } // namespace
 
@@ -145,6 +175,7 @@ int main(int argc, char *argv[])
   const double stenosis_frac = (*cfg)["domain"]["stenosisFrac"].read<double>();
   const double aneurysm_frac = (*cfg)["domain"]["aneurysmFrac"].read<double>();
   const double yc_lu         = (*cfg)["domain"]["ycLU"].read<double>();
+  const int    geo_mode      = (*cfg)["domain"]["geoMode"].read<int>();
   const double dp_dx_pam     = (*cfg)["domain"]["pressureGradPaM"].read<double>();
   const bool   use_plt       = ((*cfg)["domain"]["enablePLT"].read<int>() != 0);
   const unsigned env_width   = 2;
@@ -157,10 +188,10 @@ int main(int argc, char *argv[])
       defaultMultiBlockPolicy3D().getMultiCellAccess<T, DESCRIPTOR>(),
       new GuoExternalForceBGKdynamics<T, DESCRIPTOR>(1.0 / param::tau));
 
-  // Impose BounceBack solid walls (vessel + optional mural thrombus or saccular aneurysm)
+  // Impose BounceBack solid walls (vessel + mural thrombus / aneurysm / stent struts / Venturi)
   defineDynamics(*hemocell.lattice,
                  hemocell.lattice->getBoundingBox(),
-                 new MicroVesselThrombusDomain3D(nx, ny, nz, radius_lu, stenosis_frac, aneurysm_frac, yc_lu),
+                 new MicroVesselThrombusDomain3D(nx, ny, nz, radius_lu, stenosis_frac, aneurysm_frac, yc_lu, geo_mode),
                  new plb::BounceBack<T, DESCRIPTOR>(1.0));
 
   hemocell.lattice->toggleInternalStatistics(false);

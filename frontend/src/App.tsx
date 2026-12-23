@@ -186,6 +186,18 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '⚙️ 微血管支架梁尾涡与支架内血栓 (双环支架 · D=22 µm)',
+      p: { scenario: 'stent_strut_thrombus', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 48 },
+    },
+    {
+      label: '🌪️ 向心性 360° 沙漏狭窄溶血射流 (Venturi 45% 直径缩窄)',
+      p: { scenario: 'concentric_venturi_hemolysis', vessel_diameter_um: 22.0, hematocrit_pct: 20, pressure_grad_kpa_mm: 3.2, rbc_stiffness_scale: 0.9, stenosis_pct: 45 },
+    },
+    {
+      label: '🦟 疟原虫硬化红细胞微栓塞高黏淤滞 (4.8× 刚度 · Hct 26%)',
+      p: { scenario: 'malaria_microembolism', vessel_diameter_um: 16.0, hematocrit_pct: 26, pressure_grad_kpa_mm: 2.5, rbc_stiffness_scale: 4.8, stenosis_pct: 24 },
+    },
+    {
       label: '🫧 囊状微动脉瘤涡流与瘤顶淤滞血栓 (3D 囊袋回流 · D=18 µm)',
       p: { scenario: 'micro_aneurysm_stasis', vessel_diameter_um: 18.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 35 },
     },
@@ -243,6 +255,9 @@ export const App: React.FC = () => {
               onChange={(e) => setParams({ ...params, scenario: e.target.value as ScenarioMode })}
             >
               <option value="micro_aneurysm_stasis">{t.scenAneurysm}</option>
+              <option value="stent_strut_thrombus">{t.scenStent}</option>
+              <option value="concentric_venturi_hemolysis">{t.scenVenturi}</option>
+              <option value="malaria_microembolism">{t.scenMalaria}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>
@@ -361,7 +376,7 @@ export const App: React.FC = () => {
           <section className="panel-section">
             <div className="section-title"><Database size={14} /> {t.recentCases}</div>
             <div className="cache-list">
-              {cachedList.slice(0, 8).map((c) => (
+              {cachedList.slice(0, 16).map((c) => (
                 <button
                   key={c.case_key}
                   type="button"

@@ -36,16 +36,25 @@ VWF_SHEAR_THRESH = 3000.0  # s^-1 von Willebrand factor unfolding shear threshol
 
 @dataclass(frozen=True)
 class HemoSimParams:
-    scenario: str = "stenosis_thrombus"  # micro_aneurysm_stasis | capillary_parachute | arteriole_margination | stenosis_thrombus | sickle_stiff_rbc
+    scenario: str = "stenosis_thrombus"  # micro_aneurysm_stasis | stent_strut_thrombus | concentric_venturi_hemolysis | malaria_microembolism | capillary_parachute | arteriole_margination | stenosis_thrombus | sickle_stiff_rbc
     vessel_diameter_um: float = 22.0     # Microvessel lumen diameter D [10 .. 26 um]
     hematocrit_pct: float = 22.0         # Target tube hematocrit Hct [8 .. 32 %]
     pressure_grad_kpa_mm: float = 2.4    # Driving pressure gradient [0.6 .. 6.0 kPa/mm]
     rbc_stiffness_scale: float = 1.0     # RBC membrane stiffness multiplier [0.5 .. 6.0 x]
-    stenosis_pct: float = 42.0           # Asymmetric mural thrombus occlusion / aneurysm fundus clot [0 .. 55 %]
+    stenosis_pct: float = 42.0           # Asymmetric mural thrombus / stent strut / Venturi / dome clot [0 .. 55 %]
 
     def normalized(self) -> "HemoSimParams":
         s_raw = str(self.scenario).lower().strip()
-        if s_raw in ("micro_aneurysm_stasis", "capillary_parachute", "arteriole_margination", "stenosis_thrombus", "sickle_stiff_rbc"):
+        if s_raw in (
+            "micro_aneurysm_stasis",
+            "stent_strut_thrombus",
+            "concentric_venturi_hemolysis",
+            "malaria_microembolism",
+            "capillary_parachute",
+            "arteriole_margination",
+            "stenosis_thrombus",
+            "sickle_stiff_rbc",
+        ):
             scenario = s_raw
         else:
             scenario = "stenosis_thrombus"
@@ -177,6 +186,21 @@ def _aneurysm_sdf_scalar(x: float, y: float, z: float, lx_um: float, yc_um: floa
     return d_lumen, d_sac, y_clot
 
 
+def _r_eff_um(x: float, lx_um: float, r_um: float, sten_frac: float, geo_mode: int) -> float:
+    if geo_mode == 2:
+        # Dual 3D annular micro-stent struts at x = 0.34*Lx and 0.66*Lx
+        h_strut = max(0.18, 0.42 * sten_frac) * r_um
+        w_strut = 0.048 * lx_um
+        e1 = math.exp(-((x - 0.34 * lx_um) / w_strut) ** 2)
+        e2 = math.exp(-((x - 0.66 * lx_um) / w_strut) ** 2)
+        return r_um - h_strut * max(e1, e2)
+    if geo_mode == 3:
+        # 360-deg symmetric concentric hourglass Venturi stenosis
+        x_rel = (x - 0.5 * lx_um) / (0.20 * lx_um)
+        return r_um * (1.0 - 0.92 * sten_frac * math.exp(-x_rel * x_rel))
+    return r_um
+
+
 def _write_configs_and_pack_cells(
     work_dir: Path,
     p: HemoSimParams,
@@ -185,7 +209,12 @@ def _write_configs_and_pack_cells(
     lx_um = 44.0 if p.vessel_diameter_um >= 16.0 else 40.0
     nx = max(56, int(round(lx_um / DX_UM)))
     radius_lu = r_um / DX_UM
-    aneurysm_frac = 1.0 if p.scenario == "micro_aneurysm_stasis" else 0.0
+    geo_mode = (
+        1
+        if p.scenario == "micro_aneurysm_stasis"
+        else (2 if p.scenario == "stent_strut_thrombus" else (3 if p.scenario == "concentric_venturi_hemolysis" else 0))
+    )
+    aneurysm_frac = 1.0 if geo_mode == 1 else 0.0
     nz = int(math.ceil(2.0 * radius_lu)) + 6
     if aneurysm_frac > 0.01:
         yc_lu = radius_lu + 3.0
@@ -214,13 +243,13 @@ def _write_configs_and_pack_cells(
     target_rbcs = max(4, min(26, int(round((p.hematocrit_pct / 100.0) * lumen_vol_um3 / rbc_vol_um3))))
     if p.scenario == "capillary_parachute":
         target_rbcs = max(4, min(6, target_rbcs))
-    elif aneurysm_frac > 0.01:
-        target_rbcs = max(14, min(20, target_rbcs))
+    elif aneurysm_frac > 0.01 or geo_mode in (2, 3):
+        target_rbcs = max(12, min(19, target_rbcs))
 
     target_plts = (
         4
         if p.scenario == "capillary_parachute"
-        else (22 if aneurysm_frac > 0.01 else max(10, min(18, int(round(target_rbcs * 0.75)))))
+        else (22 if (aneurysm_frac > 0.01 or geo_mode == 2) else max(10, min(18, int(round(target_rbcs * 0.75)))))
     )
 
     rbc_list: List[Tuple[float, float, float, float, float, float]] = []
@@ -232,6 +261,12 @@ def _write_configs_and_pack_cells(
             if d_lumen > -margin_um:
                 return False
             if d_sac < 0.0 and y > y_clot - margin_um:
+                return False
+        elif geo_mode in (2, 3):
+            dy = y - yc_um
+            dz = z - zc_um
+            r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
+            if math.hypot(dy, dz) > (r_lim - margin_um):
                 return False
         else:
             dy = y - yc_um
@@ -434,6 +469,7 @@ def _write_configs_and_pack_cells(
     <stenosisFrac> {sten_frac:.4f} </stenosisFrac>
     <aneurysmFrac> {aneurysm_frac:.4f} </aneurysmFrac>
     <ycLU> {yc_lu:.4f} </ycLU>
+    <geoMode> {geo_mode} </geoMode>
     <pressureGradPaM> {dp_dx_pam:.2f} </pressureGradPaM>
     <enablePLT> {1 if len(plt_list) > 0 else 0} </enablePLT>
     <fluidEnvelope> 2 </fluidEnvelope>
@@ -468,6 +504,7 @@ def _write_configs_and_pack_cells(
         "r_um": r_um,
         "sten_frac": sten_frac,
         "aneurysm_frac": aneurysm_frac,
+        "geo_mode": geo_mode,
         "n_rbc_init": len(rbc_list),
         "n_plt_init": len(plt_list),
     }
@@ -693,6 +730,7 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     r = geom["r_um"]
     sten = geom["sten_frac"]
     an_frac = geom.get("aneurysm_frac", 0.0)
+    geo_mode = geom.get("geo_mode", 0)
 
     if an_frac > 0.01:
         # Smooth-filleted 3D parent microvessel + saccular berry aneurysm dome via exact SDF contouring
@@ -737,14 +775,15 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_vessel, vtp_thrombus
 
-    # 1. Outer cylindrical vessel wall (64 axial x 44 circumferential for silky smooth rendering)
+    # 1. Outer cylindrical vessel wall (or 360-deg hourglass Venturi wall in geo_mode==3)
     nu, nv = 64, 44
     xs = np.linspace(0.0, lx, nu)
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
     for x in xs:
+        r_loc = _r_eff_um(float(x), lx, r, sten, 3) if geo_mode == 3 else r
         for th in ths:
-            pts.append((x, yc + r * math.cos(th), zc + r * math.sin(th)))
+            pts.append((x, yc + r_loc * math.cos(th), zc + r_loc * math.sin(th)))
     pts_arr = np.asarray(pts, dtype=np.float32)
     tris = []
     for i in range(nu - 1):
@@ -764,8 +803,31 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         compute_normals=True,
     )
 
-    # 2. Asymmetric mural platelet-fibrin thrombus bulge (when stenosis > 1%)
-    if sten <= 0.01:
+    if geo_mode == 2:
+        # Render dual 3D annular micro-stent struts protruding inward at x = 0.34*Lx & 0.66*Lx
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs_g = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys_g = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs_g = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs_g, ys_g, zs_g, indexing="ij")
+        R_cyl = np.hypot(Y - yc, Z - zc)
+        h_strut = max(0.18, 0.42 * sten) * r
+        w_strut = 0.048 * lx
+        e1 = np.exp(-((X - 0.34 * lx) / w_strut) ** 2)
+        e2 = np.exp(-((X - 0.66 * lx) / w_strut) ** 2)
+        r_inner = r - h_strut * np.maximum(e1, e2)
+        # Solid stent ring: inside vessel wall (R_cyl < r + 0.1) AND outside inner strut radius (R_cyl > r_inner)
+        phi_stent = np.maximum(R_cyl - (r + 0.15), r_inner - R_cyl)
+        vtp_stent = _contour_sdf_to_vtp(
+            phi_stent,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=12,
+        )
+        return vtp_vessel, vtp_stent
+
+    if geo_mode == 3 or sten <= 0.01:
         return vtp_vessel, ""
 
     tx_n, tz_n = 44, 34
@@ -820,6 +882,7 @@ def _build_slice_and_streamlines(
     yc, zc, r = geom["yc_um"], geom["zc_um"], geom["r_um"]
     lx, sten = geom["lx_um"], geom["sten_frac"]
     an_frac = geom.get("aneurysm_frac", 0.0)
+    geo_mode = geom.get("geo_mode", 0)
 
     # 1. Mid-plane Z = zc long-axis plasma flow slice (only fluid lumen quads!)
     iz0 = nz // 2
@@ -837,6 +900,10 @@ def _build_slice_and_streamlines(
             if an_frac > 0.01:
                 d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
                 if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
+                    inside = True
+            elif geo_mode in (2, 3):
+                r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
+                if abs(y - yc) <= r_loc + 0.35 * dx:
                     inside = True
             else:
                 if abs(y - yc) <= r + 0.35 * dx:

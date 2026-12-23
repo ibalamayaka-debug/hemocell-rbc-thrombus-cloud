@@ -70,9 +70,12 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v9-aneurysm-fine",
-            "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-Aneurysm-3D",
+            "rev": "v10-stent-venturi",
+            "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
+                "stent_strut_thrombus",
+                "concentric_venturi_hemolysis",
+                "malaria_microembolism",
                 "micro_aneurysm_stasis",
                 "stenosis_thrombus",
                 "arteriole_margination",
