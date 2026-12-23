@@ -9,6 +9,8 @@ export type ScenarioMode =
   | 'curved_arteriole_dean'
   | 'fusiform_micro_aneurysm'
   | 'venular_micro_valve'
+  | 'double_venular_valve'
+  | 'eccentric_plaque_ulcer'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

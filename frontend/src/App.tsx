@@ -186,6 +186,14 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🦋🦋 串联双微静脉瓣膜级联涡室 (双瓣狭缝 + 瓣间血小板滞留)',
+      p: { scenario: 'double_venular_valve', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 42 },
+    },
+    {
+      label: '🌋 破裂微斑块深溃疡坑 (近端狭窄 + 远端溃疡涡血小板捕获)',
+      p: { scenario: 'eccentric_plaque_ulcer', vessel_diameter_um: 20.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 40 },
+    },
+    {
       label: '🎈 360° 梭形微动脉瘤膨大囊 (外周低剪切环 · 核心红细胞射流)',
       p: { scenario: 'fusiform_micro_aneurysm', vessel_diameter_um: 16.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.2, rbc_stiffness_scale: 1.0, stenosis_pct: 42 },
     },
@@ -288,6 +296,8 @@ export const App: React.FC = () => {
               <option value="curved_arteriole_dean">{t.scenCurved}</option>
               <option value="fusiform_micro_aneurysm">{t.scenFusiformAn}</option>
               <option value="venular_micro_valve">{t.scenMicroValve}</option>
+              <option value="double_venular_valve">{t.scenDualValve}</option>
+              <option value="eccentric_plaque_ulcer">{t.scenPlaqueUlcer}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>

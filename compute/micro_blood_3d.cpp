@@ -191,6 +191,58 @@ namespace
         return false;
       }
 
+      if (geo_mode == 9)
+      {
+        // Tandem dual micro-venular valve cascade (opposing bicuspid valve pairs at 0.30*nx and 0.70*nx) -> inter-valve recirculation!
+        if (d_cyl >= 0.0)
+          return true;
+        const double x1 = (static_cast<double>(x) - 0.30 * static_cast<double>(nx)) / (0.058 * static_cast<double>(nx));
+        const double x2 = (static_cast<double>(x) - 0.70 * static_cast<double>(nx)) / (0.058 * static_cast<double>(nx));
+        const double z_rel = dz / (0.88 * radius_lu);
+        const double z_env = std::exp(-0.40 * z_rel * z_rel);
+        const double env = std::max(std::exp(-x1 * x1), std::exp(-x2 * x2)) * z_env;
+        const double flap_h = std::max(0.24, 0.85 * stenosis_frac) * radius_lu;
+        const double y_bot = (yc - radius_lu) + flap_h * env;
+        const double y_top = (yc + radius_lu) - flap_h * env;
+        if (static_cast<double>(y) <= y_bot || static_cast<double>(y) >= y_top)
+          return true;
+        return false;
+      }
+
+      if (geo_mode == 10)
+      {
+        // Ruptured/ulcerated microvascular plaque: proximal mural stenosis (0.34*nx) + distal bottom-wall ulcer crater (0.64*nx)
+        const double x_u = (static_cast<double>(x) - 0.64 * static_cast<double>(nx)) / (0.14 * static_cast<double>(nx));
+        const double z_u = dz / (0.72 * radius_lu);
+        const double u_env = std::exp(-x_u * x_u) * std::exp(-z_u * z_u);
+        const double ulcer_depth = 0.56 * radius_lu * u_env;
+        // Bottom wall expands downward into ulcer crater
+        const double y_floor = (yc - radius_lu) - ulcer_depth;
+        if (static_cast<double>(y) < yc && std::abs(dz) < 0.82 * radius_lu)
+        {
+          if (static_cast<double>(y) >= y_floor && d_cyl < ulcer_depth)
+          {
+            // Check proximal stenosis bulge
+            const double x_s = (static_cast<double>(x) - 0.34 * static_cast<double>(nx)) / (0.14 * static_cast<double>(nx));
+            const double z_s = dz / (0.78 * radius_lu);
+            const double bump_h = stenosis_frac * (1.85 * radius_lu);
+            const double y_plq = (yc - radius_lu) + bump_h * std::exp(-x_s * x_s) * std::exp(-0.65 * z_s * z_s);
+            if (static_cast<double>(y) <= y_plq)
+              return true;
+            return false;
+          }
+        }
+        if (d_cyl >= 0.0)
+          return true;
+        const double x_s = (static_cast<double>(x) - 0.34 * static_cast<double>(nx)) / (0.14 * static_cast<double>(nx));
+        const double z_s = dz / (0.78 * radius_lu);
+        const double bump_h = stenosis_frac * (1.85 * radius_lu);
+        const double y_plq = (yc - radius_lu) + bump_h * std::exp(-x_s * x_s) * std::exp(-0.65 * z_s * z_s);
+        if (static_cast<double>(y) <= y_plq)
+          return true;
+        return false;
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

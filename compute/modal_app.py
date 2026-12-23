@@ -70,9 +70,11 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v13-fusiform-mvalve",
+            "rev": "v14-dualvalve-ulcer",
             "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
+                "double_venular_valve",
+                "eccentric_plaque_ulcer",
                 "fusiform_micro_aneurysm",
                 "venular_micro_valve",
                 "vasospasm_focal",
