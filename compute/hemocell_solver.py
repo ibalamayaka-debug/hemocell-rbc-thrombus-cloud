@@ -58,6 +58,8 @@ class HemoSimParams:
             "venular_micro_valve",
             "double_venular_valve",
             "eccentric_plaque_ulcer",
+            "backward_step_recirc",
+            "spiral_micro_coil",
             "capillary_parachute",
             "arteriole_margination",
             "stenosis_thrombus",
@@ -218,13 +220,26 @@ def _r_eff_um(x: float, lx_um: float, r_um: float, sten_frac: float, geo_mode: i
     if geo_mode == 7:
         x_rel = (x - 0.5 * lx_um) / (0.22 * lx_um)
         return r_um * (1.0 + max(0.28, 0.95 * sten_frac) * math.exp(-x_rel * x_rel))
+    if geo_mode == 12:
+        if sten_frac > 0.01:
+            x_p = (x - 0.50 * lx_um) / (0.18 * lx_um)
+            return r_um * (1.0 - 0.42 * sten_frac * math.exp(-x_p * x_p))
+        return r_um
     return r_um
 
 
 def _curved_y_axis_um(x: float, lx_um: float, yc_um: float, r_um: float, geo_mode: int) -> float:
     if geo_mode == 6:
         return yc_um + 0.28 * r_um * math.sin(2.0 * math.pi * x / max(lx_um, 1e-6))
+    if geo_mode == 12:
+        return yc_um + 0.24 * r_um * math.sin(2.0 * math.pi * x / max(lx_um, 1e-6))
     return yc_um
+
+
+def _curved_z_axis_um(x: float, lx_um: float, zc_um: float, r_um: float, geo_mode: int) -> float:
+    if geo_mode == 12:
+        return zc_um + 0.24 * r_um * math.cos(2.0 * math.pi * x / max(lx_um, 1e-6))
+    return zc_um
 
 
 def _write_configs_and_pack_cells(
@@ -259,7 +274,15 @@ def _write_configs_and_pack_cells(
                                 else (
                                     8
                                     if p.scenario == "venular_micro_valve"
-                                    else (9 if p.scenario == "double_venular_valve" else (10 if p.scenario == "eccentric_plaque_ulcer" else 0))
+                                    else (
+                                        9
+                                        if p.scenario == "double_venular_valve"
+                                        else (
+                                            10
+                                            if p.scenario == "eccentric_plaque_ulcer"
+                                            else (11 if p.scenario == "backward_step_recirc" else (12 if p.scenario == "spiral_micro_coil" else 0))
+                                        )
+                                    )
                                 )
                             )
                         )
@@ -285,6 +308,11 @@ def _write_configs_and_pack_cells(
         ulcer_pad = int(math.ceil(0.65 * radius_lu))
         ny = nz + ulcer_pad
         yc_lu = radius_lu + 3.0 + ulcer_pad
+    elif geo_mode == 12:
+        hel_pad = int(math.ceil(0.56 * radius_lu))
+        nz = nz + hel_pad
+        ny = nz
+        yc_lu = 0.5 * (ny - 1)
     else:
         ny = nz
         yc_lu = 0.5 * (ny - 1)
@@ -328,12 +356,24 @@ def _write_configs_and_pack_cells(
                 return False
             if d_sac < 0.0 and y > y_clot - margin_um:
                 return False
-        elif geo_mode in (2, 3, 5, 6, 7):
+        elif geo_mode in (2, 3, 5, 6, 7, 12):
             y_ax = _curved_y_axis_um(x, lx_actual, yc_um, r_um, geo_mode)
+            z_ax = _curved_z_axis_um(x, lx_actual, zc_um, r_um, geo_mode)
             dy = y - y_ax
-            dz = z - zc_um
+            dz = z - z_ax
             r_lim = _r_eff_um(x, lx_actual, r_um, sten_frac, geo_mode)
             if math.hypot(dy, dz) > (r_lim - margin_um):
+                return False
+        elif geo_mode == 11:
+            dy = y - yc_um
+            dz = z - zc_um
+            if math.hypot(dy, dz) > (r_um - margin_um):
+                return False
+            u_x = x / max(lx_actual, 1e-6)
+            step_env = 0.5 * (1.0 + math.tanh((u_x - 0.16) / 0.045)) * 0.5 * (1.0 - math.tanh((u_x - 0.46) / 0.018))
+            z_env = math.exp(-0.35 * (dz / (0.90 * r_um)) ** 2)
+            step_h = max(0.32, 0.92 * sten_frac) * (1.65 * r_um)
+            if y < (yc_um - r_um) + step_h * step_env * z_env + margin_um:
                 return False
         elif geo_mode == 8:
             dy = y - yc_um
@@ -892,10 +932,11 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
     ths = np.linspace(0.0, 2.0 * math.pi, nv, endpoint=False)
     pts = []
     for x in xs:
-        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6, 7) else r
+        r_loc = _r_eff_um(float(x), lx, r, sten, geo_mode) if geo_mode in (3, 5, 6, 7, 12) else r
         y_ax = _curved_y_axis_um(float(x), lx, yc, r, geo_mode)
+        z_ax = _curved_z_axis_um(float(x), lx, zc, r, geo_mode)
         for th in ths:
-            pts.append((x, y_ax + r_loc * math.cos(th), zc + r_loc * math.sin(th)))
+            pts.append((x, y_ax + r_loc * math.cos(th), z_ax + r_loc * math.sin(th)))
     pts_arr = np.asarray(pts, dtype=np.float32)
     tris = []
     for i in range(nu - 1):
@@ -1039,7 +1080,29 @@ def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
         )
         return vtp_ulcer_vessel, vtp_plq
 
-    if geo_mode in (3, 5, 6, 7) or sten <= 0.01:
+    if geo_mode == 11:
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs_g = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys_g = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs_g = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs_g, ys_g, zs_g, indexing="ij")
+        R_cyl = np.hypot(Y - yc, Z - zc)
+        U = X / max(lx, 1e-6)
+        step_env = 0.5 * (1.0 + np.tanh((U - 0.16) / 0.045)) * 0.5 * (1.0 - np.tanh((U - 0.46) / 0.018))
+        z_env = np.exp(-0.35 * ((Z - zc) / (0.90 * r)) ** 2)
+        step_h = max(0.32, 0.92 * sten) * (1.65 * r)
+        y_step = (yc - r) + step_h * step_env * z_env
+        phi_step = np.maximum(R_cyl - (r + 0.1), Y - y_step)
+        vtp_step = _contour_sdf_to_vtp(
+            phi_step,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=10,
+        )
+        return vtp_vessel, vtp_step
+
+    if geo_mode in (3, 5, 6, 7, 12) or sten <= 0.01:
         return vtp_vessel, ""
 
     tx_n, tz_n = 44, 34
@@ -1113,11 +1176,19 @@ def _build_slice_and_streamlines(
                 d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
                 if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
                     inside = True
-            elif geo_mode in (2, 3, 5, 6, 7):
+            elif geo_mode in (2, 3, 5, 6, 7, 12):
                 r_loc = _r_eff_um(x, lx, r, sten, geo_mode)
                 y_ax = _curved_y_axis_um(x, lx, yc, r, geo_mode)
-                if abs(y - y_ax) <= r_loc + 0.35 * dx:
+                z_ax = _curved_z_axis_um(x, lx, zc, r, geo_mode)
+                if math.hypot(y - y_ax, zc - z_ax) <= r_loc + 0.35 * dx:
                     inside = True
+            elif geo_mode == 11:
+                if abs(y - yc) <= r + 0.35 * dx:
+                    u_x = x / max(lx, 1e-6)
+                    step_env = 0.5 * (1.0 + math.tanh((u_x - 0.16) / 0.045)) * 0.5 * (1.0 - math.tanh((u_x - 0.46) / 0.018))
+                    step_h = max(0.32, 0.92 * sten) * (1.65 * r)
+                    if y >= (yc - r) + step_h * step_env - 0.35 * dx:
+                        inside = True
             elif geo_mode == 8:
                 if abs(y - yc) <= r + 0.35 * dx:
                     env = math.exp(-((x - 0.48 * lx) / (0.065 * lx)) ** 2)

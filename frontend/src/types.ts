@@ -11,6 +11,8 @@ export type ScenarioMode =
   | 'venular_micro_valve'
   | 'double_venular_valve'
   | 'eccentric_plaque_ulcer'
+  | 'backward_step_recirc'
+  | 'spiral_micro_coil'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

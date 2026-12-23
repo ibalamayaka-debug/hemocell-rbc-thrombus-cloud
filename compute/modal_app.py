@@ -70,9 +70,11 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v14-dualvalve-ulcer",
+            "rev": "v15-step-helix",
             "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
+                "backward_step_recirc",
+                "spiral_micro_coil",
                 "double_venular_valve",
                 "eccentric_plaque_ulcer",
                 "fusiform_micro_aneurysm",

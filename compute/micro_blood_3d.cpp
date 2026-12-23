@@ -243,6 +243,40 @@ namespace
         return false;
       }
 
+      if (geo_mode == 11)
+      {
+        // Microfluidic backward-facing step sudden expansion (narrow throat 0.14..0.46*nx -> sharp drop at 0.46*nx!)
+        if (d_cyl >= 0.0)
+          return true;
+        const double u = static_cast<double>(x) / static_cast<double>(nx);
+        const double rise = 0.5 * (1.0 + std::tanh((u - 0.16) / 0.045));
+        const double drop = 0.5 * (1.0 - std::tanh((u - 0.46) / 0.018));
+        const double step_env = rise * drop;
+        const double z_env = std::exp(-0.35 * std::pow(dz / (0.90 * radius_lu), 2.0));
+        const double step_h = std::max(0.32, 0.92 * stenosis_frac) * (1.65 * radius_lu);
+        const double y_step = (yc - radius_lu) + step_h * step_env * z_env;
+        if (static_cast<double>(y) <= y_step)
+          return true;
+        return false;
+      }
+
+      if (geo_mode == 12)
+      {
+        // 3D Out-of-Plane Helical Micro-Arteriole Coil (periodic 3D spiral centerline -> swirling Dean plasma flow!)
+        const double phi = 2.0 * 3.14159265358979323846 * static_cast<double>(x) / static_cast<double>(nx);
+        const double amp = 0.24 * radius_lu;
+        const double y_ax = yc + amp * std::sin(phi);
+        const double z_ax = zc + amp * std::cos(phi);
+        const double r_hel = std::sqrt(std::pow(static_cast<double>(y) - y_ax, 2.0) + std::pow(static_cast<double>(z) - z_ax, 2.0));
+        double r_eff = radius_lu;
+        if (stenosis_frac > 0.01)
+        {
+          const double x_p = (static_cast<double>(x) - 0.50 * static_cast<double>(nx)) / (0.18 * static_cast<double>(nx));
+          r_eff = radius_lu * (1.0 - 0.42 * stenosis_frac * std::exp(-x_p * x_p));
+        }
+        return (r_hel >= r_eff);
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;
