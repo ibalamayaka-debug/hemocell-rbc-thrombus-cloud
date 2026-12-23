@@ -36,16 +36,16 @@ VWF_SHEAR_THRESH = 3000.0  # s^-1 von Willebrand factor unfolding shear threshol
 
 @dataclass(frozen=True)
 class HemoSimParams:
-    scenario: str = "stenosis_thrombus"  # capillary_parachute | arteriole_margination | stenosis_thrombus | sickle_stiff_rbc
+    scenario: str = "stenosis_thrombus"  # micro_aneurysm_stasis | capillary_parachute | arteriole_margination | stenosis_thrombus | sickle_stiff_rbc
     vessel_diameter_um: float = 22.0     # Microvessel lumen diameter D [10 .. 26 um]
     hematocrit_pct: float = 22.0         # Target tube hematocrit Hct [8 .. 32 %]
     pressure_grad_kpa_mm: float = 2.4    # Driving pressure gradient [0.6 .. 6.0 kPa/mm]
     rbc_stiffness_scale: float = 1.0     # RBC membrane stiffness multiplier [0.5 .. 6.0 x]
-    stenosis_pct: float = 42.0           # Asymmetric mural thrombus occlusion [0 .. 55 %]
+    stenosis_pct: float = 42.0           # Asymmetric mural thrombus occlusion / aneurysm fundus clot [0 .. 55 %]
 
     def normalized(self) -> "HemoSimParams":
         s_raw = str(self.scenario).lower().strip()
-        if s_raw in ("capillary_parachute", "arteriole_margination", "stenosis_thrombus", "sickle_stiff_rbc"):
+        if s_raw in ("micro_aneurysm_stasis", "capillary_parachute", "arteriole_margination", "stenosis_thrombus", "sickle_stiff_rbc"):
             scenario = s_raw
         else:
             scenario = "stenosis_thrombus"
@@ -149,6 +149,34 @@ def _wall_y_thrombus_um(x_um: float, z_um: float, lx_um: float, yc_um: float, zc
     return (yc_um - r_um) + bump_h * math.exp(-x_rel * x_rel) * math.exp(-0.65 * z_rel * z_rel)
 
 
+def _smin_np(a: np.ndarray, b: np.ndarray, k: float) -> np.ndarray:
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
+
+
+def _aneurysm_sdf_scalar(x: float, y: float, z: float, lx_um: float, yc_um: float, zc_um: float, r_um: float, an_frac: float, sten_frac: float) -> Tuple[float, float, float]:
+    """Return (d_lumen_um, d_sac_um, y_clot_um) matching C++ MicroVesselThrombusDomain3D 1:1."""
+    xc = 0.5 * lx_um
+    dx = x - xc
+    dy = y - yc_um
+    dz = z - zc_um
+    d_cyl = math.hypot(dy, dz) - r_um
+    rx_a = 1.08 * r_um * an_frac
+    ry_a = 1.05 * r_um * an_frac
+    rz_a = 0.94 * r_um * an_frac
+    y_a = yc_um + 1.02 * r_um
+    r_avg = (rx_a + ry_a + rz_a) / 3.0
+    ex = dx / rx_a
+    ey = (y - y_a) / ry_a
+    ez = dz / rz_a
+    d_sac = (math.sqrt(ex * ex + ey * ey + ez * ez) - 1.0) * r_avg
+    k = 3.0 * DX_UM
+    h = max(k - abs(d_cyl - d_sac), 0.0) / k
+    d_lumen = min(d_cyl, d_sac) - h * h * k * 0.25
+    y_clot = y_a + (1.0 - 0.82 * sten_frac) * ry_a + 0.14 * ry_a * (ex * ex + ez * ez) if sten_frac > 0.01 else 1e9
+    return d_lumen, d_sac, y_clot
+
+
 def _write_configs_and_pack_cells(
     work_dir: Path,
     p: HemoSimParams,
@@ -157,10 +185,16 @@ def _write_configs_and_pack_cells(
     lx_um = 44.0 if p.vessel_diameter_um >= 16.0 else 40.0
     nx = max(56, int(round(lx_um / DX_UM)))
     radius_lu = r_um / DX_UM
-    ny = int(math.ceil(2.0 * radius_lu)) + 6
-    nz = ny
+    aneurysm_frac = 1.0 if p.scenario == "micro_aneurysm_stasis" else 0.0
+    nz = int(math.ceil(2.0 * radius_lu)) + 6
+    if aneurysm_frac > 0.01:
+        yc_lu = radius_lu + 3.0
+        ny = int(math.ceil(yc_lu + 2.08 * radius_lu * aneurysm_frac)) + 4
+    else:
+        ny = nz
+        yc_lu = 0.5 * (ny - 1)
     lx_actual = nx * DX_UM
-    yc_um = 0.5 * (ny - 1) * DX_UM
+    yc_um = yc_lu * DX_UM
     zc_um = 0.5 * (nz - 1) * DX_UM
     sten_frac = p.stenosis_pct / 100.0
 
@@ -175,25 +209,38 @@ def _write_configs_and_pack_cells(
 
     # Pack non-overlapping 3D biconcave RBCs & oblate Platelets inside lumen
     rng = random.Random(int(p.case_key()[:8], 16))
-    lumen_vol_um3 = math.pi * r_um * r_um * lx_actual * (1.0 - 0.35 * sten_frac)
+    lumen_vol_um3 = math.pi * r_um * r_um * lx_actual * (1.28 if aneurysm_frac > 0.01 else (1.0 - 0.35 * sten_frac))
     rbc_vol_um3 = 90.0
     target_rbcs = max(4, min(26, int(round((p.hematocrit_pct / 100.0) * lumen_vol_um3 / rbc_vol_um3))))
     if p.scenario == "capillary_parachute":
         target_rbcs = max(4, min(6, target_rbcs))
+    elif aneurysm_frac > 0.01:
+        target_rbcs = max(14, min(20, target_rbcs))
 
-    target_plts = 4 if p.scenario == "capillary_parachute" else max(10, min(18, int(round(target_rbcs * 0.75))))
+    target_plts = (
+        4
+        if p.scenario == "capillary_parachute"
+        else (22 if aneurysm_frac > 0.01 else max(10, min(18, int(round(target_rbcs * 0.75)))))
+    )
 
     rbc_list: List[Tuple[float, float, float, float, float, float]] = []
     plt_list: List[Tuple[float, float, float, float, float, float]] = []
 
     def is_valid_pos(x: float, y: float, z: float, margin_um: float, min_dist_rbc: float, min_dist_plt: float) -> bool:
-        dy = y - yc_um
-        dz = z - zc_um
-        if math.hypot(dy, dz) > (r_um - margin_um):
-            return False
-        y_th = _wall_y_thrombus_um(x, z, lx_actual, yc_um, zc_um, r_um, sten_frac)
-        if y < y_th + margin_um:
-            return False
+        if aneurysm_frac > 0.01:
+            d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, z, lx_actual, yc_um, zc_um, r_um, aneurysm_frac, sten_frac)
+            if d_lumen > -margin_um:
+                return False
+            if d_sac < 0.0 and y > y_clot - margin_um:
+                return False
+        else:
+            dy = y - yc_um
+            dz = z - zc_um
+            if math.hypot(dy, dz) > (r_um - margin_um):
+                return False
+            y_th = _wall_y_thrombus_um(x, z, lx_actual, yc_um, zc_um, r_um, sten_frac)
+            if y < y_th + margin_um:
+                return False
         for rx, ry, rz, *_ in rbc_list:
             dxp = abs(x - rx)
             dxp = min(dxp, lx_actual - dxp)
@@ -206,7 +253,50 @@ def _write_configs_and_pack_cells(
                 return False
         return True
 
-    if p.scenario == "capillary_parachute" or p.vessel_diameter_um <= 13.5:
+    if aneurysm_frac > 0.01:
+        # 1. Pack 3 RBCs circulating inside the saccular aneurysm neck & dome cavity
+        xc_um = 0.5 * lx_actual
+        y_a_um = yc_um + 1.02 * r_um
+        for _ in range(1200):
+            if len(rbc_list) >= 3:
+                break
+            x = xc_um + rng.uniform(-0.68 * r_um, 0.68 * r_um)
+            y = y_a_um + rng.uniform(-0.45 * r_um, 0.25 * r_um)
+            z = zc_um + rng.uniform(-0.45 * r_um, 0.45 * r_um)
+            if is_valid_pos(x, y, z, margin_um=3.6, min_dist_rbc=6.4, min_dist_plt=4.2):
+                rbc_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
+        # 2. Pack remaining RBCs in parent microvessel lumen
+        for _ in range(4500):
+            if len(rbc_list) >= target_rbcs:
+                break
+            x = rng.uniform(1.5, lx_actual - 1.5)
+            rad = (r_um - 3.6) * math.sqrt(rng.random())
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            y = yc_um + rad * math.cos(ang)
+            z = zc_um + rad * math.sin(ang)
+            if is_valid_pos(x, y, z, margin_um=3.5, min_dist_rbc=6.3, min_dist_plt=4.2):
+                rbc_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
+        # 3. Pack 12 stasis platelets swirling inside the saccular aneurysm dome
+        for _ in range(2500):
+            if len(plt_list) >= 12:
+                break
+            x = xc_um + rng.uniform(-0.85 * r_um, 0.85 * r_um)
+            y = y_a_um + rng.uniform(-0.65 * r_um, 0.62 * r_um)
+            z = zc_um + rng.uniform(-0.68 * r_um, 0.68 * r_um)
+            if is_valid_pos(x, y, z, margin_um=1.6, min_dist_rbc=4.4, min_dist_plt=2.5):
+                plt_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
+        # 4. Pack remaining platelets along parent vessel wall / shear layer
+        for _ in range(2500):
+            if len(plt_list) >= target_plts:
+                break
+            x = rng.uniform(1.2, lx_actual - 1.2)
+            rad = r_um * rng.uniform(0.45, 0.84)
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            y = yc_um + rad * math.cos(ang)
+            z = zc_um + rad * math.sin(ang)
+            if is_valid_pos(x, y, z, margin_um=1.6, min_dist_rbc=4.4, min_dist_plt=2.5):
+                plt_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
+    elif p.scenario == "capillary_parachute" or p.vessel_diameter_um <= 13.5:
         # Single-file axial capillary train -> classic parachute / bullet folding
         spacing = lx_actual / max(target_rbcs, 1)
         for k in range(target_rbcs):
@@ -232,16 +322,17 @@ def _write_configs_and_pack_cells(
                 rbc_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
 
     # Pack oblate ellipsoidal platelets (preferring outer/mid annulus & near-wall margination layer)
-    for _ in range(3000):
-        if len(plt_list) >= target_plts:
-            break
-        x = rng.uniform(1.2, lx_actual - 1.2)
-        rad = r_um * rng.uniform(0.45, 0.84)
-        ang = rng.uniform(0.0, 2.0 * math.pi)
-        y = yc_um + rad * math.cos(ang)
-        z = zc_um + rad * math.sin(ang)
-        if is_valid_pos(x, y, z, margin_um=1.6, min_dist_rbc=4.4, min_dist_plt=2.6):
-            plt_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
+    if aneurysm_frac <= 0.01:
+        for _ in range(3000):
+            if len(plt_list) >= target_plts:
+                break
+            x = rng.uniform(1.2, lx_actual - 1.2)
+            rad = r_um * rng.uniform(0.45, 0.84)
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            y = yc_um + rad * math.cos(ang)
+            z = zc_um + rad * math.sin(ang)
+            if is_valid_pos(x, y, z, margin_um=1.6, min_dist_rbc=4.4, min_dist_plt=2.6):
+                plt_list.append((x, y, z, rng.uniform(-180, 180), rng.uniform(-90, 90), rng.uniform(-180, 180)))
 
     # Write RBC.pos and PLT.pos
     with open(work_dir / "RBC.pos", "w") as f:
@@ -341,6 +432,8 @@ def _write_configs_and_pack_cells(
     <nz> {nz} </nz>
     <radiusLU> {radius_lu:.4f} </radiusLU>
     <stenosisFrac> {sten_frac:.4f} </stenosisFrac>
+    <aneurysmFrac> {aneurysm_frac:.4f} </aneurysmFrac>
+    <ycLU> {yc_lu:.4f} </ycLU>
     <pressureGradPaM> {dp_dx_pam:.2f} </pressureGradPaM>
     <enablePLT> {1 if len(plt_list) > 0 else 0} </enablePLT>
     <fluidEnvelope> 2 </fluidEnvelope>
@@ -374,6 +467,7 @@ def _write_configs_and_pack_cells(
         "zc_um": zc_um,
         "r_um": r_um,
         "sten_frac": sten_frac,
+        "aneurysm_frac": aneurysm_frac,
         "n_rbc_init": len(rbc_list),
         "n_plt_init": len(plt_list),
     }
@@ -544,13 +638,104 @@ def _sample_field_at_pts(field_3d: np.ndarray, pts_um: np.ndarray, dx_um: float)
     return field_3d[ix, iy, iz].astype(np.float32)
 
 
+def _contour_sdf_to_vtp(phi_xyz: np.ndarray, origin: Tuple[float, float, float], spacing: Tuple[float, float, float], scalar_name: str, smooth_iters: int = 16) -> str:
+    import vtk
+    from vtk.util import numpy_support
+
+    nx, ny, nz = phi_xyz.shape
+    img = vtk.vtkImageData()
+    img.SetDimensions(nx, ny, nz)
+    img.SetOrigin(*origin)
+    img.SetSpacing(*spacing)
+    va = numpy_support.numpy_to_vtk(np.ascontiguousarray(phi_xyz.ravel(order="F"), dtype=np.float32), deep=True)
+    va.SetName("phi")
+    img.GetPointData().SetScalars(va)
+
+    cf = vtk.vtkContourFilter()
+    cf.SetInputData(img)
+    cf.SetValue(0, 0.0)
+    cf.ComputeNormalsOff()
+    cf.Update()
+    pd = cf.GetOutput()
+    if pd is None or pd.GetNumberOfPoints() == 0:
+        return ""
+
+    if smooth_iters > 0:
+        sm = vtk.vtkWindowedSincPolyDataFilter()
+        sm.SetInputData(pd)
+        sm.SetNumberOfIterations(smooth_iters)
+        sm.BoundarySmoothingOff()
+        sm.FeatureEdgeSmoothingOff()
+        sm.SetPassBand(0.08)
+        sm.NonManifoldSmoothingOn()
+        sm.NormalizeCoordinatesOn()
+        sm.Update()
+        pd = sm.GetOutput()
+
+    nf = vtk.vtkPolyDataNormals()
+    nf.SetInputData(pd)
+    nf.ConsistencyOn()
+    nf.SplittingOff()
+    nf.AutoOrientNormalsOn()
+    nf.Update()
+    pd = nf.GetOutput()
+
+    npts = pd.GetNumberOfPoints()
+    _add_float_array(pd.GetPointData(), scalar_name, np.ones(npts, dtype=np.float32), set_active=True)
+    return _poly_to_vtp(pd)
+
+
 def _build_vessel_and_thrombus_vtps(geom: Dict[str, Any]) -> Tuple[str, str]:
-    """Generate clean translucent 3D microvessel cylinder VTP + glowing mural thrombus bulge VTP."""
+    """Generate clean translucent 3D microvessel (or saccular aneurysm) VTP + glowing mural thrombus VTP."""
     lx = geom["lx_um"]
     yc = geom["yc_um"]
     zc = geom["zc_um"]
     r = geom["r_um"]
     sten = geom["sten_frac"]
+    an_frac = geom.get("aneurysm_frac", 0.0)
+
+    if an_frac > 0.01:
+        # Smooth-filleted 3D parent microvessel + saccular berry aneurysm dome via exact SDF contouring
+        nx_s, ny_s, nz_s = geom["nx"], geom["ny"], geom["nz"]
+        xs = np.linspace(0.0, lx, nx_s, dtype=np.float32)
+        ys = np.linspace(0.0, (ny_s - 1) * DX_UM, ny_s, dtype=np.float32)
+        zs = np.linspace(0.0, (nz_s - 1) * DX_UM, nz_s, dtype=np.float32)
+        X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
+        xc = 0.5 * lx
+        d_cyl = np.hypot(Y - yc, Z - zc) - r
+        rx_a = 1.08 * r * an_frac
+        ry_a = 1.05 * r * an_frac
+        rz_a = 0.94 * r * an_frac
+        y_a = yc + 1.02 * r
+        r_avg = (rx_a + ry_a + rz_a) / 3.0
+        ex = (X - xc) / rx_a
+        ey = (Y - y_a) / ry_a
+        ez = (Z - zc) / rz_a
+        d_sac = (np.sqrt(ex * ex + ey * ey + ez * ez) - 1.0) * r_avg
+        d_lumen = _smin_np(d_cyl, d_sac, 3.0 * DX_UM)
+
+        vtp_vessel = _contour_sdf_to_vtp(
+            d_lumen,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Wall",
+            smooth_iters=18,
+        )
+
+        if sten <= 0.01:
+            return vtp_vessel, ""
+
+        # Crescent fundus mural stasis thrombus lining the low-shear dome roof of the aneurysm
+        y_clot = y_a + (1.0 - 0.82 * sten) * ry_a + 0.14 * ry_a * (ex * ex + ez * ez)
+        phi_clot = np.maximum(d_sac + 0.15, y_clot - Y)
+        vtp_thrombus = _contour_sdf_to_vtp(
+            phi_clot,
+            origin=(0.0, 0.0, 0.0),
+            spacing=(lx / max(nx_s - 1, 1), DX_UM, DX_UM),
+            scalar_name="Thrombus_Height_um",
+            smooth_iters=14,
+        )
+        return vtp_vessel, vtp_thrombus
 
     # 1. Outer cylindrical vessel wall (64 axial x 44 circumferential for silky smooth rendering)
     nu, nv = 64, 44
@@ -634,6 +819,7 @@ def _build_slice_and_streamlines(
     dx = DX_UM
     yc, zc, r = geom["yc_um"], geom["zc_um"], geom["r_um"]
     lx, sten = geom["lx_um"], geom["sten_frac"]
+    an_frac = geom.get("aneurysm_frac", 0.0)
 
     # 1. Mid-plane Z = zc long-axis plasma flow slice (only fluid lumen quads!)
     iz0 = nz // 2
@@ -647,14 +833,22 @@ def _build_slice_and_streamlines(
         x = ix * dx
         for iy in range(ny):
             y = iy * dx
-            if abs(y - yc) <= r + 0.35 * dx:
-                y_th = _wall_y_thrombus_um(x, zc, lx, yc, zc, r, sten)
-                if y >= y_th - 0.35 * dx:
-                    idx_grid[ix, iy] = len(s_pts)
-                    s_pts.append((x, y, zc))
-                    s_u.append(float(u_mag[ix, iy, iz0]))
-                    s_sh.append(float(shear[ix, iy, iz0]))
-                    s_vo.append(float(vort[ix, iy, iz0]))
+            inside = False
+            if an_frac > 0.01:
+                d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(x, y, zc, lx, yc, zc, r, an_frac, sten)
+                if d_lumen <= 0.35 * dx and not (d_sac < 0.0 and y >= y_clot + 0.25 * dx):
+                    inside = True
+            else:
+                if abs(y - yc) <= r + 0.35 * dx:
+                    y_th = _wall_y_thrombus_um(x, zc, lx, yc, zc, r, sten)
+                    if y >= y_th - 0.35 * dx:
+                        inside = True
+            if inside:
+                idx_grid[ix, iy] = len(s_pts)
+                s_pts.append((x, y, zc))
+                s_u.append(float(u_mag[ix, iy, iz0]))
+                s_sh.append(float(shear[ix, iy, iz0]))
+                s_vo.append(float(vort[ix, iy, iz0]))
 
     s_tris = []
     for ix in range(nx - 1):
@@ -697,7 +891,7 @@ def _build_slice_and_streamlines(
     _add_float_array(img.GetPointData(), "U_mms", np.ascontiguousarray(u_flat, dtype=np.float32), set_active=True)
     _add_float_array(img.GetPointData(), "Shear_s", np.ascontiguousarray(sh_flat, dtype=np.float32))
 
-    # 24 seeds across inlet & thrombus throat
+    # Seeds across parent lumen (+ dense 3D vortex seeds inside saccular aneurysm dome!)
     seeds = []
     for x_frac in (0.10, 0.50):
         x = x_frac * lx
@@ -706,8 +900,22 @@ def _build_slice_and_streamlines(
             for ang in angs:
                 y = yc + r_frac * r * math.cos(ang)
                 z = zc + r_frac * r * math.sin(ang)
-                if y > _wall_y_thrombus_um(x, z, lx, yc, zc, r, sten) + 0.8:
+                if an_frac > 0.01:
                     seeds.append((x, y, z))
+                elif y > _wall_y_thrombus_um(x, z, lx, yc, zc, r, sten) + 0.8:
+                    seeds.append((x, y, z))
+    if an_frac > 0.01:
+        xc = 0.5 * lx
+        y_a = yc + 1.02 * r
+        for dx_f in (-0.42, 0.0, 0.42):
+            for dy_f in (-0.30, 0.05, 0.38):
+                for dz_f in (-0.32, 0.0, 0.32):
+                    sx = xc + dx_f * r
+                    sy = y_a + dy_f * r
+                    sz = zc + dz_f * r
+                    d_lumen, d_sac, y_clot = _aneurysm_sdf_scalar(sx, sy, sz, lx, yc, zc, r, an_frac, sten)
+                    if d_lumen < -0.9 and not (d_sac < 0.0 and sy > y_clot - 0.9):
+                        seeds.append((sx, sy, sz))
 
     seed_pd = vtk.vtkPolyData()
     spts_v = vtk.vtkPoints()
@@ -720,10 +928,10 @@ def _build_slice_and_streamlines(
     st.SetIntegratorTypeToRungeKutta2()
     st.SetIntegrationDirectionToBoth()
     st.SetIntegrationStepUnit(vtk.vtkStreamTracer.LENGTH_UNIT)
-    st.SetInitialIntegrationStep(0.6)
-    st.SetMaximumNumberOfSteps(85)
-    st.SetMaximumPropagation(lx * 0.92)
-    st.SetTerminalSpeed(0.05)
+    st.SetInitialIntegrationStep(0.55)
+    st.SetMaximumNumberOfSteps(130 if an_frac > 0.01 else 85)
+    st.SetMaximumPropagation(lx * (1.25 if an_frac > 0.01 else 0.92))
+    st.SetTerminalSpeed(0.02 if an_frac > 0.01 else 0.05)
     st.Update()
 
     out = st.GetOutput()
@@ -916,7 +1124,7 @@ def run_hemocell_3d(params: HemoSimParams) -> Dict[str, Any]:
             # Analytical cell-free Hagen-Poiseuille reference mean velocity [mm/s] for Fahraeus-Lindqvist eta_rel
             r_m = geom["r_um"] * 1e-6
             mu_p = RHO_P * NU_P
-            sten_factor = max(0.32, 1.0 - 0.52 * geom["sten_frac"])
+            sten_factor = 0.86 if geom.get("aneurysm_frac", 0.0) > 0.01 else max(0.32, 1.0 - 0.52 * geom["sten_frac"])
             u_pois_ref_mms = ((p.pressure_grad_kpa_mm * 1e6) * r_m * r_m / (8.0 * mu_p)) * 1000.0 * sten_factor
             eta_rel = min(max(u_pois_ref_mms / max(u_mean_f, 0.5), 1.04), 4.5)
             sh_max_f = float(np.percentile(shear[shear > 1.0], 99.5)) if np.any(shear > 1.0) else 0.0

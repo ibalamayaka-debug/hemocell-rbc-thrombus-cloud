@@ -1,4 +1,5 @@
 export type ScenarioMode =
+  | 'micro_aneurysm_stasis'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

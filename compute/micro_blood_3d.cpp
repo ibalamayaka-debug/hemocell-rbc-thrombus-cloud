@@ -34,37 +34,74 @@ using namespace hemo;
 
 namespace
 {
+  // Smooth minimum for anatomically filleted aneurysm-neck union
+  inline double smin(double a, double b, double k)
+  {
+    const double h = std::max(k - std::abs(a - b), 0.0) / k;
+    return std::min(a, b) - h * h * k * 0.25;
+  }
+
   // Analytical cylindrical microvessel with optional asymmetric mural thrombus bulge
-  // Protrudes upward from the bottom wall (y = yc - R) centered at x = 0.5 * nx
+  // OR 3D saccular micro-aneurysm dome + low-shear fundus stasis clot
   class MicroVesselThrombusDomain3D : public plb::DomainFunctional3D
   {
   public:
     MicroVesselThrombusDomain3D(plint nx_, plint ny_, plint nz_,
-                                double radius_lu_, double stenosis_frac_)
+                                double radius_lu_, double stenosis_frac_,
+                                double aneurysm_frac_, double yc_lu_)
       : nx(nx_)
       , ny(ny_)
       , nz(nz_)
       , radius_lu(radius_lu_)
       , stenosis_frac(stenosis_frac_)
-      , yc(0.5 * (ny_ - 1))
+      , aneurysm_frac(aneurysm_frac_)
+      , yc(yc_lu_)
       , zc(0.5 * (nz_ - 1))
       , xc(0.5 * (nx_ - 1))
     {}
 
     bool operator()(plint x, plint y, plint z) const override
     {
+      const double dx = static_cast<double>(x) - xc;
       const double dy = static_cast<double>(y) - yc;
       const double dz = static_cast<double>(z) - zc;
-      const double r2 = dy * dy + dz * dz;
+      const double d_cyl = std::sqrt(dy * dy + dz * dz) - radius_lu;
+
+      if (aneurysm_frac > 0.01)
+      {
+        const double rx_a = 1.08 * radius_lu * aneurysm_frac;
+        const double ry_a = 1.05 * radius_lu * aneurysm_frac;
+        const double rz_a = 0.94 * radius_lu * aneurysm_frac;
+        const double y_a  = yc + 1.02 * radius_lu;
+        const double r_avg = (rx_a + ry_a + rz_a) / 3.0;
+        const double ex = dx / rx_a;
+        const double ey = (static_cast<double>(y) - y_a) / ry_a;
+        const double ez = dz / rz_a;
+        const double d_sac = (std::sqrt(ex * ex + ey * ey + ez * ez) - 1.0) * r_avg;
+        const double d_lumen = smin(d_cyl, d_sac, 3.0);
+
+        if (d_lumen >= 0.0)
+          return true;
+
+        // Intra-aneurysmal low-shear fundus mural thrombus cap at the dome roof
+        if (stenosis_frac > 0.01)
+        {
+          const double y_clot = y_a + (1.0 - 0.82 * stenosis_frac) * ry_a
+                                + 0.14 * ry_a * (ex * ex + ez * ez);
+          if (static_cast<double>(y) >= y_clot && d_sac < 0.0)
+            return true;
+        }
+        return false;
+      }
 
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
-      if (r2 >= radius_lu * radius_lu)
+      if (d_cyl >= 0.0)
         return true;
 
       // Optional asymmetric mural platelet-fibrin thrombus bulge protruding from bottom wall
       if (stenosis_frac > 0.01)
       {
-        const double x_rel  = (static_cast<double>(x) - xc) / (0.19 * static_cast<double>(nx));
+        const double x_rel  = dx / (0.19 * static_cast<double>(nx));
         const double z_rel  = dz / (0.78 * radius_lu);
         const double bump_h = stenosis_frac * (2.0 * radius_lu);
         const double env    = std::exp(-x_rel * x_rel) * std::exp(-0.65 * z_rel * z_rel);
@@ -83,7 +120,7 @@ namespace
 
   private:
     plint  nx, ny, nz;
-    double radius_lu, stenosis_frac;
+    double radius_lu, stenosis_frac, aneurysm_frac;
     double yc, zc, xc;
   };
 } // namespace
@@ -106,6 +143,8 @@ int main(int argc, char *argv[])
   const plint  nz            = (*cfg)["domain"]["nz"].read<int>();
   const double radius_lu     = (*cfg)["domain"]["radiusLU"].read<double>();
   const double stenosis_frac = (*cfg)["domain"]["stenosisFrac"].read<double>();
+  const double aneurysm_frac = (*cfg)["domain"]["aneurysmFrac"].read<double>();
+  const double yc_lu         = (*cfg)["domain"]["ycLU"].read<double>();
   const double dp_dx_pam     = (*cfg)["domain"]["pressureGradPaM"].read<double>();
   const bool   use_plt       = ((*cfg)["domain"]["enablePLT"].read<int>() != 0);
   const unsigned env_width   = 2;
@@ -118,10 +157,10 @@ int main(int argc, char *argv[])
       defaultMultiBlockPolicy3D().getMultiCellAccess<T, DESCRIPTOR>(),
       new GuoExternalForceBGKdynamics<T, DESCRIPTOR>(1.0 / param::tau));
 
-  // Impose BounceBack solid walls (vessel + optional mural thrombus)
+  // Impose BounceBack solid walls (vessel + optional mural thrombus or saccular aneurysm)
   defineDynamics(*hemocell.lattice,
                  hemocell.lattice->getBoundingBox(),
-                 new MicroVesselThrombusDomain3D(nx, ny, nz, radius_lu, stenosis_frac),
+                 new MicroVesselThrombusDomain3D(nx, ny, nz, radius_lu, stenosis_frac, aneurysm_frac, yc_lu),
                  new plb::BounceBack<T, DESCRIPTOR>(1.0));
 
   hemocell.lattice->toggleInternalStatistics(false);

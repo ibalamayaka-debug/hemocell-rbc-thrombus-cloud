@@ -27,12 +27,12 @@ import type {
 } from './types';
 
 const DEFAULT_PARAMS: HemoSimParams = {
-  scenario: 'stenosis_thrombus',
-  vessel_diameter_um: 22.0,
+  scenario: 'micro_aneurysm_stasis',
+  vessel_diameter_um: 18.0,
   hematocrit_pct: 22,
   pressure_grad_kpa_mm: 2.4,
   rbc_stiffness_scale: 1.0,
-  stenosis_pct: 42,
+  stenosis_pct: 35,
 };
 
 function makeCachedResp(m: HemoSimMetrics): HemoSimResponse {
@@ -186,6 +186,10 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🫧 囊状微动脉瘤涡流与瘤顶淤滞血栓 (3D 囊袋回流 · D=18 µm)',
+      p: { scenario: 'micro_aneurysm_stasis', vessel_diameter_um: 18.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 35 },
+    },
+    {
       label: '🩸 微血管壁面血栓狭窄 (42% 阻塞 · vWF 高剪切激活)',
       p: { scenario: 'stenosis_thrombus', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 42 },
     },
@@ -238,6 +242,7 @@ export const App: React.FC = () => {
               value={params.scenario}
               onChange={(e) => setParams({ ...params, scenario: e.target.value as ScenarioMode })}
             >
+              <option value="micro_aneurysm_stasis">{t.scenAneurysm}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>

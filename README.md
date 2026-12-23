@@ -14,7 +14,8 @@ Interactive cloud-native 3D **cellular blood flow, red blood cell deformation, p
    - Modulated directly by `rbc_stiffness_scale` (`0.5×` soft healthy → `6.0×` stiffened sickle/malaria RBCs).
 3. **Oblate Ellipsoidal Platelets (`PltSimpleModel`) & Thrombosis Shear Risk**
    - Captures RBC axial migration, **Cell-Free Layer (CFL)** formation, **Platelet Margination** to the vessel wall, and pathological high-shear vWF unfolding zones ($\dot{\gamma} > 3{,}000\text{ s}^{-1}$) over a stenotic mural thrombus crest.
-4. **4 Clinical Microcirculation Presets (Fine Mesh: `0.50 µm` LBM + `1,280-tri` Official Zavodszky RBCs)**
+4. **5 Clinical Microcirculation Presets (Fine Mesh: `0.50 µm` LBM + `1,280-tri` Official Zavodszky RBCs)**
+   - `micro_aneurysm_stasis` — **3D Saccular Micro-Aneurysm Vortex & Dome Fundus Stasis Clot** (`88×63×42 = 232,848` cells, smooth-filleted berry aneurysm dome + intra-aneurysmal swirling recirculation + trapped platelets & RBCs)
    - `stenosis_thrombus` — Stenotic mural thrombus & vWF high-shear platelet activation (`88×50×50 = 220,000` cells)
    - `arteriole_margination` — Fahraeus-Lindqvist Cell-Free Layer & platelet wall margination (`88×50×50 = 220,000` cells)
    - `capillary_parachute` — Single-file capillary RBC parachute/bullet folding (`80×30×30 = 72,000` cells)
