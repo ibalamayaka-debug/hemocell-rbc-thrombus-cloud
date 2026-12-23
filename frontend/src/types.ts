@@ -13,6 +13,8 @@ export type ScenarioMode =
   | 'eccentric_plaque_ulcer'
   | 'backward_step_recirc'
   | 'spiral_micro_coil'
+  | 'bifurcating_capillary_pinch'
+  | 'beaded_fmd_microvessel'
   | 'stenosis_thrombus'
   | 'arteriole_margination'
   | 'capillary_parachute'

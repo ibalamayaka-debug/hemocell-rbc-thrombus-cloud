@@ -277,6 +277,26 @@ namespace
         return (r_hel >= r_eff);
       }
 
+      if (geo_mode == 13)
+      {
+        // Microvascular Capillary Flow-Divider Pillar: central cylindrical post splitting RBC stream into twin channels!
+        if (d_cyl >= 0.0)
+          return true;
+        const double r_post = std::min(0.46, std::max(0.20, 0.58 * stenosis_frac)) * radius_lu;
+        const double dx_p = static_cast<double>(x) - 0.50 * static_cast<double>(nx);
+        const double d_post = std::sqrt(dx_p * dx_p + dy * dy);
+        return (d_post <= r_post);
+      }
+
+      if (geo_mode == 14)
+      {
+        // Multi-Bead Fibromuscular Micro-Arteriole: 3 smooth periodic dilations & micro-throats along x!
+        const double phi = 6.0 * 3.14159265358979323846 * static_cast<double>(x) / static_cast<double>(nx);
+        const double amp = 0.34 * std::max(0.30, stenosis_frac);
+        const double r_eff = radius_lu * (1.0 + amp * std::sin(phi));
+        return (r >= r_eff);
+      }
+
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
       if (d_cyl >= 0.0)
         return true;

@@ -186,6 +186,14 @@ export const App: React.FC = () => {
 
   const PRESETS: Array<{ label: string; p: HemoSimParams }> = [
     {
+      label: '🔱 毛细血管微柱分流劈裂 (红细胞骑跨与血浆撇取 · D=22 µm)',
+      p: { scenario: 'bifurcating_capillary_pinch', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.6, rbc_stiffness_scale: 1.0, stenosis_pct: 48 },
+    },
+    {
+      label: '📿 串珠样周期微动脉窄扩 (红细胞循环挤压恢复 · D=20 µm)',
+      p: { scenario: 'beaded_fmd_microvessel', vessel_diameter_um: 20.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.5, rbc_stiffness_scale: 1.0, stenosis_pct: 52 },
+    },
+    {
       label: '📐 微流控后向台阶突扩回流涡 (台阶后血小板捕获 · D=22 µm)',
       p: { scenario: 'backward_step_recirc', vessel_diameter_um: 22.0, hematocrit_pct: 22, pressure_grad_kpa_mm: 2.4, rbc_stiffness_scale: 1.0, stenosis_pct: 42 },
     },
@@ -308,6 +316,8 @@ export const App: React.FC = () => {
               <option value="eccentric_plaque_ulcer">{t.scenPlaqueUlcer}</option>
               <option value="backward_step_recirc">{t.scenBackStep}</option>
               <option value="spiral_micro_coil">{t.scenSpiralCoil}</option>
+              <option value="bifurcating_capillary_pinch">{t.scenBifurcPinch}</option>
+              <option value="beaded_fmd_microvessel">{t.scenBeadedFmd}</option>
               <option value="stenosis_thrombus">{t.scenThrombus}</option>
               <option value="arteriole_margination">{t.scenMargination}</option>
               <option value="capillary_parachute">{t.scenParachute}</option>

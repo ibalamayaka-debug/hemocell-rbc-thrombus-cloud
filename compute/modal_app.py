@@ -70,9 +70,11 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v15-step-helix",
+            "rev": "v16-bifurc-fmd",
             "engine": "HemoCell-2.6-Palabos-D3Q19-0.50um-1280tri-RBC-MultiGeo-3D",
             "scenarios": [
+                "bifurcating_capillary_pinch",
+                "beaded_fmd_microvessel",
                 "backward_step_recirc",
                 "spiral_micro_coil",
                 "double_venular_valve",
