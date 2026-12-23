@@ -294,7 +294,7 @@ namespace
         const double phi = 6.0 * 3.14159265358979323846 * static_cast<double>(x) / static_cast<double>(nx);
         const double amp = 0.34 * std::max(0.30, stenosis_frac);
         const double r_eff = radius_lu * (1.0 + amp * std::sin(phi));
-        return (r >= r_eff);
+        return (std::sqrt(dy * dy + dz * dz) >= r_eff);
       }
 
       // Outside cylindrical microvessel lumen -> solid BounceBack wall
