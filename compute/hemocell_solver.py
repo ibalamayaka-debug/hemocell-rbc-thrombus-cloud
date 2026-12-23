@@ -1419,10 +1419,22 @@ def _build_slice_and_streamlines(
     st.SetMaximumNumberOfSteps(130 if an_frac > 0.01 else 85)
     st.SetMaximumPropagation(lx * (1.25 if an_frac > 0.01 else 0.92))
     st.SetTerminalSpeed(0.02 if an_frac > 0.01 else 0.05)
+    st.SetComputeVorticity(False)
     st.Update()
 
     out = st.GetOutput()
-    vtp_streams = _poly_to_vtp(out) if (out is not None and out.GetNumberOfLines() > 0) else ""
+    if out is not None and out.GetNumberOfLines() > 0:
+        pda = out.GetPointData()
+        for ai in range(pda.GetNumberOfArrays()):
+            arr = pda.GetArray(ai)
+            if arr is not None:
+                np_arr = numpy_support.vtk_to_numpy(arr)
+                if not np.all(np.isfinite(np_arr)):
+                    np.nan_to_num(np_arr, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+                    arr.Modified()
+        vtp_streams = _poly_to_vtp(out)
+    else:
+        vtp_streams = ""
     return vtp_slice, vtp_streams
 
 
